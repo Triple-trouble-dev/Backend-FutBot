@@ -13,6 +13,36 @@ Servidor Backend de **FutBot**, una plataforma web multijugador de fútbol en la
 
 ---
 
+## Inicio Rápido con Docker (Recomendado)
+
+Para levantar todo el entorno de desarrollo (API con *hot-reload*, PostgreSQL y Redis) sin instalar motores de base de datos en tu máquina:
+
+### 1. Configurar variables de entorno
+Copiá el archivo de ejemplo `.env.example` a `.env`:
+```bash
+cp .env.example .env
+```
+
+### 2. Levantar los contenedores
+```bash
+docker compose up --build
+```
+
+Una vez iniciado, los servicios estarán disponibles en:
+* **API & Healthcheck:** `http://localhost:8000/health`
+* **Documentación Interactiva (Swagger UI):** `http://localhost:8000/docs`
+* **Documentación ReDoc:** `http://localhost:8000/redoc`
+* **PostgreSQL:** `localhost:5432`
+* **Redis:** `localhost:6379`
+
+Para detener los contenedores:
+```bash
+docker compose down
+```
+*(Agregá el flag `-v` si deseás borrar los volúmenes de datos locales de PostgreSQL y Redis).*
+
+---
+
 ## Configuración del Entorno Local (Para Desarrolladores)
 
 Aunque corras la base de datos y la API en Docker, configurá el entorno virtual local para tener autocompletado en tu IDE y activar los hooks de `pre-commit` antes de subir cambios.
