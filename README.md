@@ -6,7 +6,8 @@ Servidor Backend de **FutBot**, una plataforma web multijugador de fútbol en la
 
 * **Lenguaje:** Python 3.14
 * **Framework Web & WS:** FastAPI + Uvicorn (ASGI)
-* **Base de Datos & ORM:** SQLAlchemy 2.0 (Async) + Alembic
+* **Base de Datos & ORM:** PostgreSQL 16 + SQLAlchemy 2.0 (Async) + Alembic
+* **Caché & Coordinación en Tiempo Real:** Redis
 * **Gestor de Paquetes:** `uv`
 * **Calidad de Código y Testing:** Ruff (Linter + Formatter), Mypy (Tipado estático estricto), Pre-commit y Pytest
 
