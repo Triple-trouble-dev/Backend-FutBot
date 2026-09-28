@@ -32,14 +32,14 @@ class Club(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         unique=True,
         nullable=False,
     )
-    #   A definir tipos
-    name: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
+
+    name: Mapped[str] = mapped_column(String(30), unique=True, index=True, nullable=False)
     avatar_url: Mapped[str] = mapped_column(String(500), nullable=False)
-    primary_color: Mapped[str] = mapped_column(String(20), nullable=False)
-    secondary_color: Mapped[str] = mapped_column(String(20), nullable=False)
+    primary_color: Mapped[str] = mapped_column(String(10), nullable=False)
+    secondary_color: Mapped[str] = mapped_column(String(10), nullable=False)
     points: Mapped[int] = mapped_column(Integer, default=0, index=True, nullable=False)
 
-    # Alineación predeterminada del club (formación 1-1-1 por defecto, 3 titulares y 3 suplentes)
+    #   Alineación predeterminada del club (formación 1-1-1 por defecto, 3 titulares y 3 suplentes)
     formation: Mapped[str] = mapped_column(String(20), default="1-1-1", nullable=False)
     starters: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     substitutes: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
@@ -64,7 +64,7 @@ class Behavior(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         index=True,
         nullable=False,
     )
-    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    name: Mapped[str] = mapped_column(String(50), nullable=False)
     code: Mapped[str] = mapped_column(Text, nullable=False)
 
     club: Mapped["Club"] = relationship("Club", back_populates="behaviors")
@@ -98,7 +98,7 @@ class Player(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         ForeignKey("behaviors.id", ondelete="SET NULL"),
         nullable=True,
     )
-    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    name: Mapped[str] = mapped_column(String(30), nullable=False)
     number: Mapped[int] = mapped_column(Integer, nullable=False)
 
     power: Mapped[int] = mapped_column(Integer, nullable=False)
