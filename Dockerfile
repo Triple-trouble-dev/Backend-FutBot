@@ -12,8 +12,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /workspace
 
-# 1. Copiar archivos de definición de dependencias primero para aprovechar la caché de capas
-COPY pyproject.toml README.md ./
+# 1. Copiar archivos de definición de dependencias primero
+COPY pyproject.toml README.md alembic.ini ./
+COPY alembic ./alembic
 
 # 2. Copiar el código fuente e instalar dependencias
 COPY src ./src

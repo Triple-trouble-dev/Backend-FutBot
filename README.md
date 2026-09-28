@@ -28,6 +28,12 @@ cp .env.example .env
 docker compose up --build
 ```
 
+### 3. Inicializar las tablas de la Base de Datos (Alembic)
+La primera vez que levantes el proyecto (o cada vez que bajes cambios de `main`/`dev` que incluyan nuevas migraciones), ejecutá:
+```bash
+docker compose exec api alembic upgrade head
+```
+
 Una vez iniciado, los servicios estarán disponibles en:
 * **API & Healthcheck:** `http://localhost:8000/health`
 * **Documentación Interactiva (Swagger UI):** `http://localhost:8000/docs`
