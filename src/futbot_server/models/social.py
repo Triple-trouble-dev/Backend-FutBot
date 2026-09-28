@@ -2,13 +2,16 @@
 Modelado de entidades: Friendships, FriendRequests, FriendlyInvites.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING
 
-from sqlalchemy import JSON, ForeignKey, String, UniqueConstraint
+from sqlalchemy import ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from futbot_server.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from futbot_server.models.enums import FriendlyStatus, RequestStatus
+
+if TYPE_CHECKING:
+    pass
 
 
 class Friendship(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -79,8 +82,16 @@ class FriendlyInvite(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         index=True,
         nullable=False,
     )
-    sender_lineup: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
-    opponent_lineup: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    sender_lineup_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("lineups.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    opponent_lineup_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("lineups.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     match_id: Mapped[str | None] = mapped_column(
         String(36),
         ForeignKey("matches.id", ondelete="SET NULL"),

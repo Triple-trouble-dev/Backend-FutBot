@@ -2,10 +2,9 @@
 Modelado de entidades: Leagues, Participation y Matches.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
-    JSON,
     Boolean,
     CheckConstraint,
     Float,
@@ -19,12 +18,16 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from futbot_server.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from futbot_server.models.enums import LeagueStatus, MatchStatus, MatchType
 
+if TYPE_CHECKING:
+    from futbot_server.models.club import Lineup
 
+
+#   Tabla Ligas
 class League(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "leagues"
     __table_args__ = (CheckConstraint("max_teams >= min_teams", name="max_gte_min_teams"),)
 
-    name: Mapped[str] = mapped_column(String(30), unique=True, index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
     host_club_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("clubs.id", ondelete="CASCADE"),
@@ -55,7 +58,7 @@ class League(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
 
 class LeagueMembership(Base, UUIDPrimaryKeyMixin, TimestampMixin):
-    """Representa la participación de un club en una liga, su lineup y sus puntos en la tabla."""
+    """Representa la participación de un club en una liga, su lineup_id y sus puntos."""
 
     __tablename__ = "league_memberships"
     __table_args__ = (UniqueConstraint("league_id", "club_id", name="uq_league_club"),)
@@ -72,7 +75,12 @@ class LeagueMembership(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         index=True,
         nullable=False,
     )
-    lineup: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    lineup_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("lineups.id", ondelete="RESTRICT"),
+        index=True,
+        nullable=False,
+    )
 
     points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     matches_played: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
@@ -83,8 +91,10 @@ class LeagueMembership(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     goals_against: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     league: Mapped["League"] = relationship("League", back_populates="memberships")
+    lineup: Mapped["Lineup"] = relationship("Lineup")
 
 
+#   Tabla Partidos
 class Match(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "matches"
 
@@ -117,10 +127,19 @@ class Match(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         index=True,
         nullable=False,
     )
+    home_lineup_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("lineups.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    away_lineup_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("lineups.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
     home_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     away_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
-    home_lineup: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-    away_lineup: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
-
     league: Mapped["League | None"] = relationship("League", back_populates="matches")
+    home_lineup: Mapped["Lineup"] = relationship("Lineup", foreign_keys=[home_lineup_id])
+    away_lineup: Mapped["Lineup"] = relationship("Lineup", foreign_keys=[away_lineup_id])

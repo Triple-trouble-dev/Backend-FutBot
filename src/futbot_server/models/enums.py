@@ -5,6 +5,11 @@ Tipos Enums que van a ser usados dentro de la DB
 from enum import StrEnum
 
 
+class LineupRole(StrEnum):
+    STARTER = "starter"
+    SUBSTITUTE = "substitute"
+
+
 class LeagueStatus(StrEnum):
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
