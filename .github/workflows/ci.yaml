@@ -2,10 +2,12 @@ name: Backend CI - Linting & Type Check
 
 on:
   push:
-    branches: [main, develop]
+    branches:
+      - "**"
   pull_request:
-    branches: [main, develop]
-
+    branches:
+      - main
+      - dev
 jobs:
   quality:
     runs-on: ubuntu-latest

@@ -1,7 +1,7 @@
 [project]
 name = "futbot-server"
 version = "0.1.0"
-description = "Add your description here"
+description = "Futbot Backend Server"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -33,9 +33,6 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "ruff>=0.16.9",
 ]
-
-[tool.hatch.build.targets.wheel]
-packages = ["app"]
 
 # ==========================================
 # Configuración de Ruff (Linter + Formatter)
