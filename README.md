@@ -28,6 +28,12 @@ cp .env.example .env
 docker compose up --build
 ```
 
+### 3. Inicializar las tablas de la Base de Datos (Alembic)
+La primera vez que levantes el proyecto (o cada vez que bajes cambios de `main`/`dev` que incluyan nuevas migraciones), ejecutá:
+```bash
+docker compose exec api alembic upgrade head
+```
+
 Una vez iniciado, los servicios estarán disponibles en:
 * **API & Healthcheck:** `http://localhost:8000/health`
 * **Documentación Interactiva (Swagger UI):** `http://localhost:8000/docs`
@@ -85,3 +91,58 @@ pytest
 ```
 
 ---
+
+## Estructura del Proyecto
+
+El código fuente esta dentro de `src/futbot_server`, separando las rutas HTTP/WebSockets, los esquemas de validación (Pydantic) y el modelo de datos (SQLAlchemy):
+
+```text
+futbot-server/
+├── .github/workflows/       # Pipelines de Integración Continua (GitHub Actions)
+├── alembic/                 # Configuración e historial de migraciones de la Base de Datos
+│   ├── versions/            # Scripts autogenerados de cada cambio de esquema en PostgreSQL
+│   └── env.py               # Configuración asíncrona de Alembic conectada a los modelos
+├── src/
+│   └── futbot_server/
+│       ├── api/             # Capa de presentación y transporte (HTTP REST y WebSockets)
+│       │   ├── router.py    # Enrutador central que agrupa todos los módulos
+│       │   └── routes/      # Un archivo por cada dominio del Contrato de API (auth, clubs, etc.)
+│       ├── core/            # Configuración transversal e infraestructura base
+│       │   ├── config.py        # Variables de entorno tipadas (Pydantic Settings)
+│       │   ├── database.py      # Motor asíncrono SQLAlchemy y dependencia DbSessionDep
+│       │   ├── dependencies.py  # Dependencias reutilizables (paginación, búsqueda, auth)
+│       │   └── exceptions.py    # Excepciones de negocio y handler global de errores JSON
+│       ├── models/          # Capa de persistencia (Tablas y relaciones SQLAlchemy 2.0)
+│       │   ├── base.py          # DeclarativeBase, convenciones de nombres y Mixins (UUID, Timestamps)
+│       │   ├── enums.py         # Enumeraciones de estados (Ligas, Partidos, Solicitudes)
+│       │   ├── user.py          # Modelo User
+│       │   ├── club.py          # Modelos Club, Player (con restricciones de las PACSS) y Behavior
+│       │   ├── competition.py   # Modelos League, LeagueMembership y Match
+│       │   └── social.py        # Modelos Friendship, FriendRequest y FriendlyInvite
+│       ├── schemas/         # Contratos de entrada/salida JSON (Modelos Pydantic)
+│       │   └── common.py        # Esquemas transversales (ErrorResponse, HealthResponse)
+│       ├── services/        # Capa de lógica de negocio, casos de uso y motor de simulación
+│       └── main.py          # Punto de entrada de la aplicación FastAPI
+├── tests/                   # Suite de pruebas unitarias y de integración (Pytest)
+├── .env.example             # Plantilla de variables de entorno
+├── alembic.ini              # Archivo de configuración raíz de Alembic
+├── docker-compose.yml       # Orquestación local (API + PostgreSQL + Redis)
+├── Dockerfile               # Definición de la imagen del servidor Backend
+└── pyproject.toml           # Dependencias del proyecto y configuración de Ruff y Mypy
+```
+---
+
+## Gestión de Base de Datos y Migraciones (Alembic)
+
+Con los contenedores corriendo (`docker compose up -d`), todas las operaciones de base de datos se ejecutan dentro del contenedor `api`:
+
+```bash
+# Aplicar todas las migraciones pendientes a tu base de datos local
+docker compose exec api alembic upgrade head
+
+# Revertir la última migración aplicada
+docker compose exec api alembic downgrade -1
+
+# Generar una nueva migración tras modificar o agregar un modelo en src/futbot_server/models/
+docker compose exec api alembic revision --autogenerate -m "descripcion_del_cambio"
+```

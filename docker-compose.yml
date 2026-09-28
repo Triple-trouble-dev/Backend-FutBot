@@ -42,6 +42,7 @@ services:
     volumes:
       - ./src:/workspace/src:z
       - ./tests:/workspace/tests:z
+      - ./alembic:/workspace/alembic:z
     depends_on:
       db:
         condition: service_healthy
