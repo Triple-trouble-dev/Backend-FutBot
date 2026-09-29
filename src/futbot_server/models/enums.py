@@ -38,3 +38,11 @@ class FriendlyStatus(StrEnum):
     ACCEPTED = "accepted"
     REJECTED = "rejected"
     FINISHED = "finished"
+
+
+class OnboardingState(StrEnum):
+    ACCOUNT = "account"
+    CLUB = "club"
+    PLAYERS = "players"
+    LINEUP = "lineup"
+    COMPLETED = "completed"
