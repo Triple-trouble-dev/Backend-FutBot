@@ -111,7 +111,9 @@ futbot-server/
 │       │   ├── config.py        # Variables de entorno tipadas (Pydantic Settings)
 │       │   ├── database.py      # Motor asíncrono SQLAlchemy y dependencia DbSessionDep
 │       │   ├── dependencies.py  # Dependencias reutilizables (paginación, búsqueda, auth)
-│       │   └── exceptions.py    # Excepciones de negocio y handler global de errores JSON
+│       │   ├── exceptions.py    # Excepciones de negocio y handler global de errores JSON
+|       |   ├── dependencies.py  # Obtiene el usuario validando tokens
+|       |   └── security.py      # Utils para manejo de tokens 
 │       ├── models/          # Capa de persistencia (Tablas y relaciones SQLAlchemy 2.0)
 │       │   ├── base.py          # DeclarativeBase, convenciones de nombres y Mixins (UUID, Timestamps)
 │       │   ├── enums.py         # Enumeraciones de estados (Ligas, Partidos, Solicitudes)
