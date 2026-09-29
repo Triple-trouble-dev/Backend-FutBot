@@ -1,3 +1,4 @@
+import math
 from typing import Any, cast
 
 
@@ -34,8 +35,21 @@ class BotContext:
         return [0.0, 0.0]
 
     def has_ball(self, p: str) -> bool:
-        # Envolvemos en bool() para garantizar el tipo de retorno a Mypy
-        return bool(self.match_state["ball"]["owner_id"] == p)
+        player = self.match_state["players"].get(p)
+        if not player:
+            return False
+
+        px, py = cast(list[float], player["position"])
+        bx, by = cast(list[float], self.match_state["ball"]["position"])
+
+        # Distancia entre el jugador y la pelota
+        dist = math.hypot(bx - px, by - py)
+
+        # PACSS: Control aumenta el radio de captura (Base = 15.0)
+        control_attr = cast(int, player["pacss"].get("control", 20))
+        control_radius = 15.0 + (control_attr * 0.1)
+
+        return bool(dist <= control_radius)
 
     def get_players_ids(self) -> list[str]:
         return cast(list[str], list(self.match_state["players"].keys()))
