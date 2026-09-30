@@ -1,8 +1,10 @@
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import jwt
 import pytest
 
-from futbot_server.core.exceptions import ForbiddenError, NotFoundError
+from futbot_server.core.dependecies import get_current_user
+from futbot_server.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from futbot_server.models.club import Club, Player
 from futbot_server.services.players import get_player_for_owner, update_behavior
 
@@ -120,3 +122,69 @@ async def test_update_behavior_behavior_from_other_club():
 
     assert player.behavior_id == "viejo"
     mock_db.commit.assert_not_called()
+
+
+# ---------------------------------------------------------------------------------
+# get_current_user
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_current_user_invalid_token():
+    # formato inválido de token jwt
+    mock_db = AsyncMock()
+
+    with pytest.raises(UnauthorizedError):
+        await get_current_user(token="esto-no-es-un-jwt-valido", db=mock_db)
+
+    mock_db.get.assert_not_called()  # ni siquiera debería llegar a consultar la base
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_current_user_expired_token():
+    # token valido vencido. Se simula que jwt.decode detecta un token vencido
+    mock_db = AsyncMock()
+
+    with (
+        patch(
+            "futbot_server.core.security.jwt.decode",
+            side_effect=jwt.ExpiredSignatureError,
+        ),
+        pytest.raises(UnauthorizedError),
+    ):
+        await get_current_user(token="cualquier-token", db=mock_db)
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_current_user_payload_without_sub():
+    # El token decodifica bien, pero el payload no tiene la clave 'sub'
+    mock_db = AsyncMock()
+
+    with (
+        patch(
+            "futbot_server.core.dependecies.decode_access_token",
+            return_value={"jti": "algun-id", "exp": 9999999999},  # sin "sub"
+        ),
+        pytest.raises(UnauthorizedError),
+    ):
+        await get_current_user(token="token-valido-pero-incompleto", db=mock_db)
+
+    mock_db.get.assert_not_called()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_current_user_user_not_found():
+    # El token es válido y trae un 'sub', pero ese user_id no existe
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = None
+
+    with (
+        patch(
+            "futbot_server.core.dependecies.decode_access_token",
+            return_value={"sub": "user-inexistente", "jti": "algun-id"},
+        ),
+        pytest.raises(UnauthorizedError),
+    ):
+        await get_current_user(token="token-valido", db=mock_db)
