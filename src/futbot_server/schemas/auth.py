@@ -1,0 +1,22 @@
+from pydantic import BaseModel, Field, field_validator
+
+from futbot_server.core.security import validate_password_strength
+
+
+# Input del cliente.
+class UserRegisterRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=30)
+    password: str = Field(min_length=8)
+
+    # Si falla, Pydantic levanta esto como error 422 automáticamente.
+    # Si se hace en service, FastApi interpreta como 500.
+    def check_password_strength(cls, value: str) -> str:
+        validate_password_strength(value)
+        return value
+
+    check_password_strength = field_validator("password")(check_password_strength)
+
+
+# Retorno al cliente.
+class AuthResponse(BaseModel):
+    token: str
