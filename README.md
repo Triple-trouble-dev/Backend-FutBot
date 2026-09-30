@@ -90,6 +90,11 @@ pre-commit run --all-files
 pytest
 ```
 
+En caso de querer testear en el entorno local lo vas a tener que hacer a traves de Docker:
+```bash
+docker compose exec api pytest
+```
+
 ---
 
 ## Estructura del Proyecto

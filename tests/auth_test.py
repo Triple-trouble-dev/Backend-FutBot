@@ -1,11 +1,11 @@
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from pydantic import ValidationError
 
-from futbot_server.core.exceptions import ConflictError
-from futbot_server.schemas.auth import UserRegisterRequest
-from futbot_server.services.auth import register_user
+from futbot_server.core.exceptions import ConflictError, UnauthorizedError
+from futbot_server.schemas.auth import UserLoginRequest, UserRegisterRequest
+from futbot_server.services.auth import login_user, register_user
 
 # @pytest.mark.asyncio Le "avisa" a pytest que
 # trabajamos con funcs asincronicas
@@ -88,3 +88,59 @@ async def test_register_user_username_is_case_sensitive():
     print(called_query)
     print(str(called_query))
     assert "lower" not in str(called_query).lower()
+
+
+@pytest.mark.asyncio
+@patch("futbot_server.services.auth.verify_password")  # Asumiendo que tenés esta función en auth.py
+async def test_login_user_success(mock_verify_password):
+    # Simulamos que la contraseña coincide
+    mock_verify_password.return_value = True
+
+    # Creamos un mock del usuario que devuelve la DB
+    mock_user = MagicMock()
+    mock_user.id = "mocked-uuid-1234"
+    mock_user.password_hash = "fake_hash"
+
+    mock_db = AsyncMock()
+    mock_db.scalar.return_value = mock_user
+
+    data = UserLoginRequest(username="Marti", password="Test1234")
+
+    token = await login_user(mock_db, data)
+
+    assert isinstance(token, str)
+    mock_verify_password.assert_called_once_with("Test1234", "fake_hash")
+
+
+@pytest.mark.asyncio
+async def test_login_user_not_found():
+    mock_db = AsyncMock()
+    # Simulamos que no existe el usuario
+    mock_db.scalar.return_value = None
+
+    data = UserLoginRequest(username="fantasmin", password="fantasmin123")
+
+    with pytest.raises(UnauthorizedError) as exc_info:
+        await login_user(mock_db, data)
+
+    assert "incorrectos" in str(exc_info.value).lower()
+
+
+@pytest.mark.asyncio
+@patch("futbot_server.services.auth.verify_password")
+async def test_login_user_wrong_password(mock_verify_password):
+    # Simulamos que la contraseña es errónea
+    mock_verify_password.return_value = False
+
+    mock_user = MagicMock()
+    mock_user.password_hash = "cualquiera"
+
+    mock_db = AsyncMock()
+    mock_db.scalar.return_value = mock_user
+
+    data = UserLoginRequest(username="marti", password="cualquiera123")
+
+    with pytest.raises(UnauthorizedError) as exc_info:
+        await login_user(mock_db, data)
+
+    assert "incorrectos" in str(exc_info.value).lower()
