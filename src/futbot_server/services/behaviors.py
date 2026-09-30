@@ -3,13 +3,46 @@ import math
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from futbot_server.core.exceptions import ForbiddenError, NotFoundError
+from futbot_server.models import Club
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
+    BehaviorCreate,
     BehaviorResponseItem,
     PaginatedBehaviorResponse,
     PaginationMeta,
 )
+
+
+async def get_club_for_owner(db: AsyncSession, club_id: str, current_user: User) -> Club:
+    club = await db.get(Club, club_id)
+    if club is None:
+        raise NotFoundError("Club no encontrado")
+
+    if current_user.id != club.owner_id:
+        raise ForbiddenError("No es el dueño del club")
+
+    return club
+
+
+async def create_behavior(
+    db: AsyncSession, data: BehaviorCreate, club_id: str, current_user: User
+) -> Behavior:
+    get_club = await get_club_for_owner(db, club_id, current_user)
+
+    new_Behavior = Behavior(
+        club_id=club_id,
+        name=data.name,
+        code=data.code,
+        club=get_club,
+    )
+
+    db.add(new_Behavior)
+    await db.commit()
+    await db.refresh(new_Behavior)
+
+    return new_Behavior
 
 
 async def list_behaviors_service(

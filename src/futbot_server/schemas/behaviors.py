@@ -1,41 +1,20 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class NewBehaviorUpdate(BaseModel):
-    name: str = Field(
-        ...,  # Campo obligatorio
-        min_length=2,
-        max_length=30,
-    )
-
-    type: str | None = Field(
-        default=None,
-        examples=["defensive", "offensive", "balanced"],
-    )
-
-    code: str = Field(
-        ...,  # Campo obligatorio
-        min_length=2,
-    )
+class BehaviorCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100, description="Nombre del comportamiento")
+    code: str = Field(..., min_length=1, description="Código fuente del script (Python)")
 
 
-class BehaviorResponse(BaseModel):
+class BehaviorResponse(BehaviorCreate):
+    id: str
+    club_id: str
+
     model_config = ConfigDict(from_attributes=True)
-    name: str = Field(
-        ...,  # Campo obligatorio
-        min_length=2,
-        max_length=30,
-    )
 
-    type: str | None = Field(
-        default=None,
-        examples=["defensive", "offensive", "balanced"],
-    )
 
-    code: str = Field(
-        ...,  # Campo obligatorio
-        min_length=2,
-    )
+class PlayerBehaviorAssign(BaseModel):
+    behavior_id: str = Field(..., description="UUID del comportamiento a asignar")
 
 
 class BehaviorResponseItem(BaseModel):
