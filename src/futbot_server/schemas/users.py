@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from futbot_server.models.enums import OnboardingState
 
@@ -22,3 +22,18 @@ class UserResponse(BaseModel):
 
     # Le dice a Pydantic que lea los datos directamente del modelo ORM de SQLAlchemy
     model_config = ConfigDict(from_attributes=True)
+
+
+# --------------------------------
+# GET usuarios
+# --------------------------------
+class UserSearchItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    username: str
+
+
+class UserSearchResponse(BaseModel):
+    items: list[UserSearchItem]
+    total_pages: int = Field(serialization_alias="totalPages")
