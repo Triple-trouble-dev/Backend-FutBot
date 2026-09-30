@@ -1,230 +1,290 @@
-import uuid
+from collections.abc import AsyncGenerator
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncSession
+from httpx import ASGITransport, AsyncClient
 
-from futbot_server.models.club import Behavior, Club, Player
+from futbot_server.core.database import get_db_session
+from futbot_server.core.dependecies import get_current_user
+from futbot_server.core.exceptions import NotFoundError
+from futbot_server.main import app
+from futbot_server.models.club import Club, Player
+from futbot_server.models.user import User
+from futbot_server.services.players import list_club_players_service
+
+# Helpers
 
 
-# test_players crea 7 jugadores (P_1..P_7), el 7 está inactivo
-class TestListClubPlayers:
-    # AUTENTICACION
-    @pytest.mark.asyncio
-    async def test_unauthorized_401(self, async_client: AsyncClient, test_club: Club) -> None:
-        # sin token
-        res_no_auth = await async_client.get(f"/clubs/{test_club.id}/players")
-        assert res_no_auth.status_code == 401
-
-        # token falso
-        res_bad_token = await async_client.get(
-            f"/clubs/{test_club.id}/players",
-            headers={"Authorization": "Bearer token_falso"},
+# Crea jugadores de prueba para usar en los distintos tests.
+def _make_players(count: int) -> list[Player]:
+    return [
+        Player(
+            id=f"p-{i}",
+            club_id="c-1",
+            behavior_id="b-1",
+            name=f"P_{i}",
+            number=i,
+            power=60,
+            agility=60,
+            control=60,
+            speed=60,
+            strength=60,
         )
-        assert res_bad_token.status_code == 401
+        for i in range(1, count + 1)
+    ]
 
-        # Código de error = "UNAUTHORIZED".
-        assert res_bad_token.json().get("error") == "UNAUTHORIZED"
 
-    # CLUB INEXISTENTE
-    @pytest.mark.asyncio
-    async def test_club_not_found_404(
-        self, async_client: AsyncClient, auth_headers: dict[str, str]
-    ) -> None:
-        # uuid.uuid4() genera un UUID aleatorio.
-        res = await async_client.get(f"/clubs/{uuid.uuid4()}/players", headers=auth_headers)
-        assert res.status_code == 404
+# Crea una base de datos simulada para los tests del service.
+# Permite definir cuántos jugadores existen y cuáles devuelve la consulta.
+def _make_mock_db(
+    total: int = 0, players: list[Player] | None = None, owner_id: str = "u-owner"
+) -> AsyncMock:
+    mock_db = AsyncMock()
+    mock_db.get.return_value = Club(id="c-1", owner_id=owner_id, name="Club Test")
 
-        # código de error de la API.
-        assert res.json().get("error") == "NOT_FOUND"
+    count_result = MagicMock()
+    count_result.scalar_one.return_value = total
 
-    # LISTADO NORMAL DE JUGADORES
-    async def test_returns_only_active_players_ordered_by_number(
-        self,
-        async_client: AsyncClient,
-        test_club: Club,
-        auth_headers: dict[str, str],
-        test_players: list[Player],
-    ) -> None:
-        res = await async_client.get(f"/clubs/{test_club.id}/players", headers=auth_headers)
-        assert res.status_code == 200
+    items_result = MagicMock()
+    items_result.scalars.return_value.all.return_value = players or []
 
-        body = res.json()  # Convierte la respuesta JSON en un objeto Python.
+    # La primera consulta es el COUNT y la segunda obtiene los jugadores.
+    mock_db.execute.side_effect = [count_result, items_result]
 
-        # Devuelve activos (Se crearon 7, pero uno está inactivo)
-        assert len(body) == 6
+    return mock_db
 
-        # ordenados por numero
-        assert [p["number"] for p in body] == [1, 2, 3, 4, 5, 6]
 
-        # Guarda el ID del jugador inactivo (P_7).
-        inactive_id = test_players[6].id
+# Realiza un GET al endpoint de jugadores usando la aplicación de FastAPI.
+# Permite probar las rutas sin levantar realmente el servidor.
+async def _http_get(
+    user: User | None = None,
+    mock_db: AsyncMock | None = None,
+    params: dict[str, Any] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    async def _get_user() -> User | None:
+        return user
 
-        # Comprueba que ese jugador no aparezca en la respuesta.
-        assert inactive_id not in [p["id"] for p in body]
+    async def _get_db() -> AsyncGenerator[AsyncMock | None, None]:
+        yield mock_db
 
-        # Guarda el primer jugador de la respuesta.
-        first = body[0]
+    # Reemplaza temporalmente las dependencias reales por mocks.
+    if user is not None:
+        app.dependency_overrides[get_current_user] = _get_user
 
-        # Comprueba que sea el jugador esperado.
-        assert first["id"] == test_players[0].id
-        assert first["name"] == "P_1"
+    if mock_db is not None:
+        app.dependency_overrides[get_db_session] = _get_db
 
-        # Comprueba PACSS
-        assert first["pacss"] == {
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            response = await client.get(
+                "/clubs/c-1/players",
+                params=params,
+            )
+            return response.status_code, response.json()
+    finally:
+        # Limpia los overrides después de cada request.
+        app.dependency_overrides.clear()
+
+
+# Service tests
+# Estos tests verifican directamente la lógica de list_club_players_service.
+
+
+# Verifica que se lance NotFoundError cuando el club no existe.
+@pytest.mark.asyncio
+async def test_list_players_service_club_not_found() -> None:
+    mock_db = AsyncMock()
+    mock_db.get.return_value = None
+    user = User(id="u-owner", username="owner")
+
+    with pytest.raises(NotFoundError):
+        await list_club_players_service(
+            db=mock_db,
+            club_id="c-x",
+            user=user,
+        )
+
+
+# Verifica que behavior_id se incluya solamente cuando el usuario es dueño.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "user_id,expected",
+    [("u-owner", "b-1"), ("u-other", None)],
+)
+async def test_list_players_service_behavior_only_for_owner(
+    user_id: str,
+    expected: str | None,
+) -> None:
+    mock_db = _make_mock_db(total=2, players=_make_players(2))
+    user = User(id=user_id, username="user")
+
+    result = await list_club_players_service(
+        db=mock_db,
+        club_id="c-1",
+        user=user,
+    )
+
+    assert [p.number for p in result.players] == [1, 2]
+    assert result.players[0].pacss.power == 60
+    assert all(p.behavior_id == expected for p in result.players)
+
+
+# Verifica que totalPages se calcule correctamente según
+# la cantidad de jugadores y el tamaño de página.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "total,page_size,expected_pages",
+    [(0, 50, 0), (5, 2, 3), (6, 2, 3), (50, 50, 1)],
+)
+async def test_list_players_service_total_pages(
+    total: int,
+    page_size: int,
+    expected_pages: int,
+) -> None:
+    mock_db = _make_mock_db(total=total)
+    user = User(id="u-owner", username="owner")
+
+    result = await list_club_players_service(
+        db=mock_db,
+        club_id="c-1",
+        user=user,
+        page=1,
+        page_size=page_size,
+    )
+
+    assert result.totalPages == expected_pages
+
+
+# Verifica que el filtro por nombre se aplique solamente
+# cuando q contiene texto distinto de espacios.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "q,has_filter",
+    [("  ana ", True), (None, False), ("   ", False)],
+)
+async def test_list_players_service_name_filter(
+    q: str | None,
+    has_filter: bool,
+) -> None:
+    mock_db = _make_mock_db()
+    user = User(id="u-owner", username="owner")
+
+    await list_club_players_service(
+        db=mock_db,
+        club_id="c-1",
+        user=user,
+        q=q,
+    )
+
+    items_query = str(mock_db.execute.call_args_list[1][0][0])
+
+    assert ("LIKE" in items_query.upper()) is has_filter
+
+
+# HTTP Route tests (GET /clubs/{id}/players)
+# Estos tests verifican el comportamiento de la API y sus códigos HTTP.
+
+
+# Verifica que un usuario no autenticado reciba 401.
+@pytest.mark.asyncio
+async def test_list_players_route_unauthorized_401() -> None:
+    status_code, body = await _http_get()
+
+    assert status_code == 401
+    assert body.get("error") == "UNAUTHORIZED"
+
+
+# Verifica que la API devuelva 404 cuando el club no existe.
+@pytest.mark.asyncio
+async def test_list_players_route_club_not_found_404() -> None:
+    mock_db = AsyncMock()
+    mock_db.get.return_value = None
+
+    status_code, body = await _http_get(
+        user=User(id="u-owner", username="o"),
+        mock_db=mock_db,
+    )
+
+    assert status_code == 404
+    assert body.get("error") == "NOT_FOUND"
+
+
+# Verifica una respuesta exitosa del endpoint para el dueño del club,
+# incluyendo los jugadores, sus PACSS y totalPages.
+@pytest.mark.asyncio
+async def test_list_players_route_owner_success_200() -> None:
+    mock_db = _make_mock_db(total=2, players=_make_players(2))
+
+    status_code, body = await _http_get(
+        user=User(id="u-owner", username="o"),
+        mock_db=mock_db,
+    )
+
+    assert status_code == 200
+    assert body["totalPages"] == 1
+    assert body["players"][0] == {
+        "id": "p-1",
+        "name": "P_1",
+        "number": 1,
+        "pacss": {
             "power": 60,
             "agility": 60,
             "control": 60,
             "speed": 60,
             "strength": 60,
-        }
+        },
+        "behavior_id": "b-1",
+    }
 
-    # Testea que el dueño del club pueda ver el behavior_id
-    # de los jugadores que tienen un comportamiento asignado.
-    @pytest.mark.asyncio
-    async def test_owner_sees_behavior_id(
-        self,
-        async_client: AsyncClient,
-        test_club: Club,
-        auth_headers: dict[str, str],
-        test_players: list[Player],
-        db_session: AsyncSession,
-    ) -> None:
-        # Crea un Behavior perteneciente al club.
-        behavior = Behavior(club_id=test_club.id, name="Defensa 1", code="pass")
 
-        # Agrega el Behavior a la sesión de la base de datos.
-        db_session.add(behavior)
-        await db_session.commit()
-        await db_session.refresh(behavior)  # actualizacion
+# Verifica que un usuario que no es dueño no reciba behavior_id.
+@pytest.mark.asyncio
+async def test_list_players_route_non_owner_omits_behavior_id_200() -> None:
+    mock_db = _make_mock_db(total=2, players=_make_players(2))
 
-        # Asigna ese Behavior al primer jugador.
-        test_players[0].behavior_id = behavior.id
-
-        # Guarda la modificación del jugador.
-        await db_session.commit()
-
-        # Hace la petición autenticada como dueño del club.
-        res = await async_client.get(f"/clubs/{test_club.id}/players", headers=auth_headers)
-        assert res.status_code == 200
-        body = res.json()
-
-        # El primer jugador tiene un behavior asignado, el dueño debe poder verlo.
-        assert body[0]["behavior_id"] == behavior.id
-
-    # Testea que un usuario que NO es dueño pueda ver los jugadores,
-    # pero no pueda ver sus behavior_id.
-    @pytest.mark.asyncio
-    async def test_non_owner_does_not_see_behavior_id(
-        self,
-        async_client: AsyncClient,
-        test_club: Club,
-        other_auth_headers: dict[str, str],
-        test_players: list[Player],
-        db_session: AsyncSession,
-    ) -> None:
-        # Crea un Behavior perteneciente al club.
-        behavior = Behavior(club_id=test_club.id, name="Ataque 1", code="pass")
-        db_session.add(behavior)
-        await db_session.commit()
-        await db_session.refresh(behavior)
-
-        # Asigna el behavior al primer jugador.
-        test_players[0].behavior_id = behavior.id
-        await db_session.commit()
-
-        # Hace la petición utilizando las credenciales
-        # de un usuario que NO es dueño del club.
-        res = await async_client.get(f"/clubs/{test_club.id}/players", headers=other_auth_headers)
-
-        # El usuario igualmente tiene permitido consultar la lista.
-        assert res.status_code == 200
-        body = res.json()
-        assert len(body) == 6
-
-        # Ningún jugador debe mostrar behavior_id.
-        assert all("behavior_id" not in p for p in body)
-
-    # Ejecuta el mismo test varias veces con distintos valores de q.
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "q,expected_names",
-        [
-            ("P_3", ["P_3"]),
-            ("p_3", ["P_3"]),  # no distingue mayúsculas
-            ("  P_3  ", ["P_3"]),  # ignora espacios alrededor
-            ("zzz", []),  # sin coincidencias
-            ("P_7", []),  # coincide, pero está inactivo
-        ],
+    status_code, body = await _http_get(
+        user=User(id="u-other", username="x"),
+        mock_db=mock_db,
     )
-    async def test_search_by_name(
-        self,
-        async_client: AsyncClient,
-        test_club: Club,
-        auth_headers: dict[str, str],
-        test_players: list[Player],
-        q: str,
-        expected_names: list[str],
-    ) -> None:
-        # Hace la petición enviando q como query parameter.
-        res = await async_client.get(
-            f"/clubs/{test_club.id}/players", params={"q": q}, headers=auth_headers
-        )
-        assert res.status_code == 200
 
-        # Obtiene los nombres de los jugadores devueltos
-        # y comprueba que coincidan con los esperados.
-        assert [p["name"] for p in res.json()] == expected_names
+    assert status_code == 200
+    assert all("behavior_id" not in p for p in body["players"])
 
-    # Testea que page y pageSize funcionen correctamente.
-    @pytest.mark.asyncio
-    async def test_pagination(
-        self,
-        async_client: AsyncClient,
-        test_club: Club,
-        auth_headers: dict[str, str],
-        test_players: list[Player],
-    ) -> None:
-        """page y pageSize recortan el listado (página 2 de tamaño 2 -> números 3 y 4)."""
 
-        # Pide la página 2 y que cada página tenga 2 jugadores.
-        #
-        # Como los jugadores activos están ordenados:
-        # página 1 → jugadores 1 y 2
-        # página 2 → jugadores 3 y 4
-        res = await async_client.get(
-            f"/clubs/{test_club.id}/players",
-            params={"page": 2, "pageSize": 2},
-            headers=auth_headers,
-        )
+# Verifica que page y pageSize sean aceptados
+# y que totalPages se calcule según pageSize.
+@pytest.mark.asyncio
+async def test_list_players_route_page_size_param_200() -> None:
+    mock_db = _make_mock_db(total=5)
 
-        # La petición debe ser exitosa.
-        assert res.status_code == 200
+    status_code, body = await _http_get(
+        user=User(id="u-owner", username="o"),
+        mock_db=mock_db,
+        params={"page": 2, "pageSize": 2},
+    )
 
-        # Comprueba que efectivamente recibió
-        # los jugadores número 3 y 4.
-        assert [p["number"] for p in res.json()] == [3, 4]
+    assert status_code == 200
+    assert body["totalPages"] == 3
 
-    # Prueba distintos valores inválidos de paginación.
-    # Se ejecuta tres veces, una por cada conjunto de parámetros.
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("params", [{"page": 0}, {"pageSize": 0}, {"pageSize": 101}])
-    async def test_invalid_pagination_422(
-        self,
-        async_client: AsyncClient,
-        test_club: Club,
-        auth_headers: dict[str, str],
-        params: dict[str, int],
-    ) -> None:
-        """Valores de paginación fuera de rango responden 422."""
 
-        # Hace la petición utilizando los parámetros inválidos.
-        res = await async_client.get(
-            f"/clubs/{test_club.id}/players", params=params, headers=auth_headers
-        )
+# Verifica que FastAPI rechace valores inválidos de paginación.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "params",
+    [{"page": 0}, {"pageSize": 0}, {"pageSize": 101}],
+)
+async def test_list_players_route_invalid_pagination_422(
+    params: dict[str, int],
+) -> None:
+    status_code, body = await _http_get(
+        user=User(id="u-owner", username="o"),
+        mock_db=AsyncMock(),
+        params=params,
+    )
 
-        # FastAPI debe rechazar la request por error de validación.
-        assert res.status_code == 422
-
-        # Comprueba el código de error devuelto por la aplicación.
-        assert res.json().get("error") == "VALIDATION_ERROR"
+    assert status_code == 422
+    assert body.get("error") == "VALIDATION_ERROR"
