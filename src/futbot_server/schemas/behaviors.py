@@ -1,6 +1,43 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class NewBehaviorUpdate(BaseModel):
+    name: str = Field(
+        ...,  # Campo obligatorio
+        min_length=2,
+        max_length=30,
+    )
+
+    type: str | None = Field(
+        default=None,
+        examples=["defensive", "offensive", "balanced"],
+    )
+
+    code: str = Field(
+        ...,  # Campo obligatorio
+        min_length=2,
+    )
+
+
+class BehaviorResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    name: str = Field(
+        ...,  # Campo obligatorio
+        min_length=2,
+        max_length=30,
+    )
+
+    type: str | None = Field(
+        default=None,
+        examples=["defensive", "offensive", "balanced"],
+    )
+
+    code: str = Field(
+        ...,  # Campo obligatorio
+        min_length=2,
+    )
+
+
 class BehaviorResponseItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

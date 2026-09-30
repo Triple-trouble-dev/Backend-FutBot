@@ -3,7 +3,7 @@ import math
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from futbot_server.models.club import Behavior
+from futbot_server.models.behavior import Behavior
 from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
     BehaviorResponseItem,

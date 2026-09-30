@@ -7,8 +7,9 @@ from futbot_server.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
-from futbot_server.models.club import Club, Lineup, LineupPlayer, Player
+from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.enums import FriendlyStatus, LineupRole
+from futbot_server.models.player import Player
 from futbot_server.models.social import FriendlyInvite
 from futbot_server.models.user import User
 from futbot_server.schemas.friendlies import FriendlyCreateRequest, FriendlyCreateResponse

@@ -13,7 +13,8 @@ from futbot_server.core.database import get_db_session
 from futbot_server.core.security import create_access_token
 from futbot_server.main import app
 from futbot_server.models import User
-from futbot_server.models.club import Club, Lineup, LineupPlayer, Player
+from futbot_server.models.club import Club, Lineup, LineupPlayer
+from futbot_server.models.player import Player
 
 # engine de testing con NullPool para evitar problemas de loop con asyncpg
 test_engine = create_async_engine(settings.database_url, poolclass=NullPool, echo=False)

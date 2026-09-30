@@ -12,7 +12,8 @@ from futbot_server.core.exceptions import (
     ValidationError,
 )
 from futbot_server.models import User
-from futbot_server.models.club import Club, Lineup, LineupPlayer, Player
+from futbot_server.models.club import Club, Lineup, LineupPlayer
+from futbot_server.models.player import Player
 from futbot_server.schemas.lineup import LineupResponse, LineupUpdate, StarterPlayerSchema
 from futbot_server.services.lineup import update_club_lineup_service
 

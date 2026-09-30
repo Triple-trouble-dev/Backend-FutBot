@@ -9,7 +9,7 @@ from pydantic import ValidationError as PydanticValidationError
 from futbot_server.core.database import get_db_session
 from futbot_server.core.dependecies import get_current_user
 from futbot_server.main import app
-from futbot_server.models.club import Behavior
+from futbot_server.models.behavior import Behavior
 from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
     BehaviorResponseItem,
