@@ -17,6 +17,11 @@ class UserRegisterRequest(BaseModel):
     check_password_strength = field_validator("password")(check_password_strength)
 
 
+class UserLoginRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=30)
+    password: str = Field(min_length=8)
+
+
 # Retorno al cliente.
 class AuthResponse(BaseModel):
     token: str
