@@ -7,6 +7,7 @@ from futbot_server.models.club import Club, Player
 from futbot_server.models.user import User
 from futbot_server.schemas.club import ClubCreate, PlayerCreateRequest
 
+
 # funcs aux --------------------------------
 async def get_club_for_owner(db: AsyncSession, club_id: str, current_user: User) -> Club:
     club = await db.get(Club, club_id)
@@ -58,7 +59,7 @@ async def create_player(
 
     return new_player
 
-  
+
 async def create_club_service(
     db: AsyncSession,
     user: User,

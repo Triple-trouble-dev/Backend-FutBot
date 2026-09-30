@@ -32,6 +32,7 @@ class ClubCreate(BaseModel):
         pattern=HEX_COLOR_PATTERN,
     )
 
+
 # Input del cliente.
 class PlayerCreateRequest(BaseModel):
     name: str = Field(max_length=30)
