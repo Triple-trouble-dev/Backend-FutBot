@@ -31,3 +31,13 @@ class ClubCreate(BaseModel):
         ...,
         pattern=HEX_COLOR_PATTERN,
     )
+
+
+class ClubResponse(BaseModel):
+    id: str
+    owner_id: str
+    name: str
+    avatar_url: str
+    primary_color: str
+    secondary_color: str
+    points: int

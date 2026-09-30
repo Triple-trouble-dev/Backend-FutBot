@@ -12,7 +12,7 @@ async def create_club_service(
     db: AsyncSession,
     user: User,
     club_data: ClubCreate,
-) -> None:
+) -> Club:
     # El usuario ya tiene club? -> 409
     maybe_club = await db.execute(select(Club).where(Club.owner_id == user.id))
     if (
@@ -44,3 +44,6 @@ async def create_club_service(
         raise ConflictError(
             message="El usuario ya tiene un club o el nombre del club ya está en uso"
         ) from None
+
+    await db.refresh(club)
+    return club
