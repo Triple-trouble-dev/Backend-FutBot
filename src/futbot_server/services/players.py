@@ -39,3 +39,16 @@ async def update_behavior(
     behavior_change_player.behavior_id = behavior_id
     await db.commit()
     return behavior_change_player
+
+
+# devolver player por id
+async def get_players_by_id(db: AsyncSession, player_id: str, current_user: User) -> Player:
+    player = await db.get(Player, player_id)
+    if player is None:
+        raise NotFoundError(message="No existe el jugador")
+
+    club = await db.get(Club, player.club_id)
+    if not club or club.owner_id != current_user.id:
+        raise ForbiddenError(message="No tienes permiso para ver este jugador")
+
+    return player
