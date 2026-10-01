@@ -134,17 +134,12 @@ def test_reduccion_cooldown_y_bloqueo_de_accion(base_state):
     # Tick 1: Cooldown baja de 2 a 1, la acción se ignora
     engine.process_tick(actions)
     assert base_state["players"]["p1"]["cooldown"] == 1
-    assert (
-        base_state["players"]["p1"]["position"] == pos_inicial
-    ), "El jugador no debe moverse estando en cooldown."
+    assert base_state["players"]["p1"]["position"] == pos_inicial
 
     # Tick 2: Cooldown baja de 1 a 0, la acción se ejecuta
     engine.process_tick(actions)
     assert base_state["players"]["p1"]["cooldown"] == 0
-    # Verificamos que la posición cambió porque el cooldown expiró
-    assert (
-        base_state["players"]["p1"]["position"] != pos_inicial
-    ), "El jugador DEBE poder moverse ahora que su cooldown es 0."
+    assert base_state["players"]["p1"]["position"] != pos_inicial
 
 
 def test_rebote_pelota_en_paredes(base_state):
