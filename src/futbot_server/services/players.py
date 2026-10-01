@@ -1,7 +1,9 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from futbot_server.core.exceptions import ForbiddenError, NotFoundError
-from futbot_server.models.club import Behavior, Club, Player
+from futbot_server.models.behavior import Behavior
+from futbot_server.models.club import Club
+from futbot_server.models.player import Player
 from futbot_server.models.user import User
 
 

@@ -17,8 +17,9 @@ from futbot_server.core.exceptions import (
     ValidationError,
 )
 from futbot_server.main import app
-from futbot_server.models.club import Club, Player
+from futbot_server.models.club import Club
 from futbot_server.models.enums import FriendlyStatus
+from futbot_server.models.player import Player
 from futbot_server.models.social import FriendlyInvite
 from futbot_server.models.user import User
 from futbot_server.schemas.friendlies import (

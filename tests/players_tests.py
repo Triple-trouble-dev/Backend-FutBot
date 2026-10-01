@@ -5,7 +5,8 @@ import pytest
 
 from futbot_server.core.dependecies import get_current_user
 from futbot_server.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
-from futbot_server.models.club import Club, Player
+from futbot_server.models.club import Club
+from futbot_server.models.player import Player
 from futbot_server.services.players import get_player_for_owner, update_behavior
 
 
