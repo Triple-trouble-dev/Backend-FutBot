@@ -11,7 +11,7 @@ from futbot_server.schemas.club import (
     PlayerCreateRequest,
     PlayerCreateResponse,
 )
-from futbot_server.schemas.players import PaginatedPlayerResponse
+from futbot_server.schemas.players import PlayerSearchResponse
 from futbot_server.services.club import create_club_service, create_player
 from futbot_server.services.players import list_players_club
 
@@ -67,7 +67,7 @@ async def create_player_endpoint(
     return PlayerCreateResponse.model_validate(new_player)
 
 
-@router.get("/{id}/players", response_model=PaginatedPlayerResponse, status_code=200)
+@router.get("/{id}/players", response_model=PlayerSearchResponse, status_code=200)
 async def get_club_players_list(
     db: DbSessionDep,
     id: str,
@@ -76,7 +76,7 @@ async def get_club_players_list(
     pageSize: int = Query(default=10, ge=1, le=100),
     page_size: int | None = Query(default=None, ge=1, le=100),
     current_user: User = Depends(get_current_user),
-) -> PaginatedPlayerResponse:
+) -> PlayerSearchResponse:
     effective_page_size = page_size if page_size is not None else pageSize
     return await list_players_club(
         db=db,

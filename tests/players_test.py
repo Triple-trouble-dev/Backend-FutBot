@@ -206,14 +206,10 @@ async def test_list_club_players_success():
     mock_db = AsyncMock()
     user = MagicMock(id="user-1")
 
-    # 1. Simulamos validación inicial (db.get)
+    # 1. Simulamos validación inicial (db.get del Club)
     mock_db.get.return_value = MagicMock(owner_id="user-1")
 
-    # 2. Simulamos total de items (db.execute -> scalar_one)
-    mock_count_result = MagicMock()
-    mock_count_result.scalar_one.return_value = 2
-
-    # 3. Usamos la clase MockPlayerModel en lugar de MagicMock para Pydantic
+    # 2. Usamos la clase MockPlayerModel para Pydantic
     player1 = MockPlayerModel(
         id="p1",
         name="Lionel",
@@ -241,19 +237,20 @@ async def test_list_club_players_success():
         behavior_id="behav-1",
     )
 
+    # 3. Simulamos UNA ÚNICA consulta (ya no hay count_query por el filtrado en memoria)
     mock_items_result = MagicMock()
     mock_items_result.scalars().all.return_value = [player1, player2]
+    mock_db.execute.return_value = mock_items_result
 
-    # Asignamos las llamadas consecutivas a db.execute
-    mock_db.execute.side_effect = [mock_count_result, mock_items_result]
-
+    # Ejecutamos el servicio
     result = await list_players_club(
         mock_db, club_id="club-1", page=1, page_size=10, q=None, user=user
     )
 
-    assert result.meta.totalItems == 2
-    assert len(result.data) == 2
-    assert result.data[0].name == "Lionel"
+    # 4. Validamos contra el nuevo schema PlayerSearchResponse
+    assert len(result.items) == 2
+    assert result.items[0].name == "Lionel"
+    assert result.total_pages == 1  # 2 items con page_size=10 equivale a 1 página
 
 
 @pytest.mark.asyncio

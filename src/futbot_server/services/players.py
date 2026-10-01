@@ -1,6 +1,6 @@
 import math
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from futbot_server.core.exceptions import ForbiddenError, NotFoundError
@@ -8,7 +8,7 @@ from futbot_server.models.behavior import Behavior
 from futbot_server.models.club import Club
 from futbot_server.models.player import Player
 from futbot_server.models.user import User
-from futbot_server.schemas.players import PaginatedPlayerResponse, PaginationMeta, PlayerResponse
+from futbot_server.schemas.players import PlayerResponse, PlayerSearchResponse
 
 
 async def get_player_for_owner(db: AsyncSession, player_id: str, current_user: User) -> Player:
@@ -62,11 +62,11 @@ async def get_players_by_id(db: AsyncSession, player_id: str, current_user: User
 async def list_players_club(
     db: AsyncSession,
     club_id: str,
-    page: int = 1,
-    page_size: int = 10,
+    page: int | None = 1,
+    page_size: int | None = 10,
     q: str | None = None,
     user: User | None = None,
-) -> PaginatedPlayerResponse:
+) -> PlayerSearchResponse:
     club = await db.get(Club, club_id)
     if not club:
         raise NotFoundError("El club especificado no existe.")
@@ -74,44 +74,35 @@ async def list_players_club(
     if user and club.owner_id != user.id:
         raise ForbiddenError("No tienes acceso a los jugadores de este club.")
 
-    safe_page = max(1, page)
-    safe_page_size = max(1, page_size)
-
-    # Iniciamos las queries base filtrando por el club_id
-    count_query = select(func.count(Player.id)).where(Player.club_id == club_id)
-    items_query = select(Player).where(Player.club_id == club_id)
-
-    if q and q.strip():
-        search_filter = f"%{q.strip()}%"
-        count_query = count_query.where(Player.name.ilike(search_filter))
-        items_query = items_query.where(Player.name.ilike(search_filter))
-
-    count_result = await db.execute(count_query)
-    total_items = count_result.scalar_one()
-
-    # calculate total pages
-    total_pages = math.ceil(total_items / safe_page_size) if total_items > 0 else 0
-    offset = (safe_page - 1) * safe_page_size
-
-    # apply ordering and pagination
-    items_query = (
-        items_query.order_by(Player.name.asc(), Player.id.asc())
-        .offset(offset)
-        .limit(safe_page_size)
+    # Extraer todos los jugadores del club
+    stmt = (
+        select(Player).where(Player.club_id == club_id).order_by(Player.name.asc(), Player.id.asc())
     )
+    result = await db.execute(stmt)
+    players = result.scalars().all()
 
-    items_result = await db.execute(items_query)
-    players = items_result.scalars().all()
+    # Filtrado en memoria
+    if q:
+        filtered_players = []
+        for p in players:
+            if q.lower() in p.name.lower():
+                filtered_players.append(p)
+        players = filtered_players
 
-    # Mapeo automático gracias a ConfigDict(from_attributes=True) en PlayerResponse
-    items = [PlayerResponse.model_validate(p) for p in players]
+    if page_size is None:
+        page_size = 10
 
-    meta = PaginationMeta(
-        totalItems=total_items,
-        itemCount=len(items),
-        itemsPerPage=safe_page_size,
-        totalPages=total_pages,
-        currentPage=safe_page,
-    )
+    total_items = len(players)
 
-    return PaginatedPlayerResponse(data=items, meta=meta)
+    # Paginación en memoria
+    if page is None:
+        paginated = players
+        tot_pages = 1 if players else 0
+    else:
+        start = (page - 1) * page_size
+        paginated = players[start : start + page_size]
+        tot_pages = math.ceil(total_items / page_size) if total_items > 0 else 0
+
+    items = [PlayerResponse.model_validate(p) for p in paginated]
+
+    return PlayerSearchResponse(items=items, total_pages=tot_pages)

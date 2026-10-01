@@ -50,6 +50,6 @@ class PaginationMeta(BaseModel):
     )
 
 
-class PaginatedPlayerResponse(BaseModel):
-    data: list[PlayerResponse]
-    meta: PaginationMeta
+class PlayerSearchResponse(BaseModel):
+    items: list[PlayerResponse]
+    total_pages: int = Field(serialization_alias="totalPages")
