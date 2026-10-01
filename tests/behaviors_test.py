@@ -1,7 +1,6 @@
 from collections.abc import AsyncGenerator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -263,9 +262,14 @@ async def test_get_behaviors_route_validation_error_422(invalid_param: str) -> N
 # ==========================================================
 
 
-async def _noop_refresh(obj: Any) -> None:
-    if getattr(obj, "id", None) is None:
-        obj.id = f"b-{uuid4().hex[:8]}"
+async def _noop_refresh(obj):
+    # 1. Simulamos que la DB le asigna un ID primario
+    if not getattr(obj, "id", None):
+        obj.id = "mock-behavior-id"
+
+    # 2. Simulamos la propagación de llaves foráneas de SQLAlchemy
+    if getattr(obj, "club", None):
+        obj.club_id = obj.club.id
 
 
 def _mock_behavior(behavior_id: str, club_id: str) -> MagicMock:
@@ -339,6 +343,7 @@ async def test_create_behavior_returns_201_and_associates_behavior_with_authenti
     None
 ):
     user = User(id="u-1", username="test_user")
+    user.club = _mock_club("c-1", "u-1")
 
     mock_db = AsyncMock()
     # El servicio create_behavior busca 1 vez el Club
@@ -351,7 +356,7 @@ async def test_create_behavior_returns_201_and_associates_behavior_with_authenti
     payload = {"name": "behavior_alpha", "code": "return ATTACK"}
 
     status_code, body = await _make_http_request(
-        "POST", "/behaviors?club_id=c-1", json=payload, user=user, mock_db=mock_db
+        "POST", "/behaviors", json=payload, user=user, mock_db=mock_db
     )
 
     assert status_code == 201
@@ -361,7 +366,7 @@ async def test_create_behavior_returns_201_and_associates_behavior_with_authenti
 @pytest.mark.asyncio
 async def test_create_behavior_without_authentication_returns_401() -> None:
     status_code, _ = await _make_http_request(
-        "POST", "/behaviors?club_id=c-1", json={"name": "test", "code": "return ATTACK"}, user=None
+        "POST", "/behaviors", json={"name": "test", "code": "return ATTACK"}, user=None
     )
     assert status_code == 401
 
@@ -371,7 +376,7 @@ async def test_create_behavior_without_authentication_returns_401() -> None:
 async def test_create_behavior_with_incomplete_payload_returns_422(payload: dict[str, Any]) -> None:
     user = User(id="u-1", username="test_user")
     status_code, _ = await _make_http_request(
-        "POST", "/behaviors?club_id=c-1", json=payload, user=user, mock_db=AsyncMock()
+        "POST", "/behaviors", json=payload, user=user, mock_db=AsyncMock()
     )
     assert status_code == 422
 
@@ -444,6 +449,7 @@ async def test_get_nonexistent_behavior_returns_404() -> None:
 @pytest.mark.asyncio
 async def test_assign_behavior_to_player_returns_200_and_persists_behavior_id() -> None:
     user = User(id="u-1", username="test_user")
+    user.club = _mock_club("c-1", "u-1")
     player = _mock_player("p-1", "c-1", behavior_id=None)
     club = _mock_club("c-1", "u-1")
     behavior = _mock_behavior("b-1", "c-1")
