@@ -74,17 +74,17 @@ def test_peed_afecta_distancia(base_state):
     dist_p1 = math.hypot(pos_p1_final[0] - pos_p1_inicial[0], pos_p1_final[1] - pos_p1_inicial[1])
     dist_p2 = math.hypot(pos_p2_final[0] - pos_p2_inicial[0], pos_p2_final[1] - pos_p2_inicial[1])
 
-    assert (
-        dist_p2 > dist_p1
-    ), "El jugador con Speed=90 debe recorrer más distancia que el de Speed=10."
+    assert dist_p2 > dist_p1, (
+        "El jugador con Speed=90 debe recorrer más distancia que el de Speed=10."
+    )
 
     # Verificación matemática exacta según la fórmula: 2.0 + (speed * 0.05)
-    assert math.isclose(
-        dist_p1, 2.0 + (10 * 0.05)
-    ), "La distancia de P1 no coincide con la fórmula."
-    assert math.isclose(
-        dist_p2, 2.0 + (90 * 0.05)
-    ), "La distancia de P2 no coincide con la fórmula."
+    assert math.isclose(dist_p1, 2.0 + (10 * 0.05)), (
+        "La distancia de P1 no coincide con la fórmula."
+    )
+    assert math.isclose(dist_p2, 2.0 + (90 * 0.05)), (
+        "La distancia de P2 no coincide con la fórmula."
+    )
 
 
 def test_shoot_sin_pelota_no_crashea(base_state):
@@ -100,9 +100,9 @@ def test_shoot_sin_pelota_no_crashea(base_state):
 
     # Validamos que la acción fue ignorada y no alteró la pelota ni le dio cooldown al jugador
     assert base_state["ball"]["velocity"] == [0.0, 0.0], "La pelota no debe adquirir velocidad."
-    assert (
-        base_state["players"]["p2"]["cooldown"] == 0
-    ), "No se debe aplicar cooldown por un disparo fallido."
+    assert base_state["players"]["p2"]["cooldown"] == 0, (
+        "No se debe aplicar cooldown por un disparo fallido."
+    )
 
 
 def test_disparo_exitoso_asigna_velocidad_y_cooldown(base_state):
