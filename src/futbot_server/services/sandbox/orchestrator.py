@@ -3,8 +3,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from engine import CANCHA_ANCHO, CANCHA_LARGO, PELOTA_RADIO, Engine
-from evaluator import run_script
+from .engine import CANCHA_ANCHO, CANCHA_LARGO, PELOTA_RADIO, Engine
+from .evaluator import run_script
 
 
 class MatchOrchestrator:
