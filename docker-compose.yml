@@ -29,6 +29,28 @@ services:
       timeout: 5s
       retries: 5
 
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: futbot-minio
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:-futbot_minio_user}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-futbot_minio_password}
+    ports:
+      - "9000:9000"   # API S3
+      - "9001:9001"   # Consola web
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+
   api:
     build:
       context: .
@@ -48,8 +70,12 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      minio:
+        condition: service_healthy
     command: bash -c "alembic upgrade head && uvicorn futbot_server.main:app --host 0.0.0.0 --port 8000 --reload"
+
 
 volumes:
   postgres_data:
   redis_data:
+  minio_data:
