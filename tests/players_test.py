@@ -49,8 +49,16 @@ def _make_mock_db(
     items_result = MagicMock()
     items_result.scalars.return_value.all.return_value = players or []
 
-    # La primera consulta es el COUNT y la segunda obtiene los jugadores.
-    mock_db.execute.side_effect = [count_result, items_result]
+    # Entender
+    async def execute(query: Any) -> MagicMock:
+        query_string = str(query)
+
+        if "count" in query_string.lower():
+            return count_result
+
+        return items_result
+
+    mock_db.execute.side_effect = execute
 
     return mock_db
 
@@ -180,7 +188,7 @@ async def test_list_players_service_name_filter(
         q=q,
     )
 
-    items_query = str(mock_db.execute.call_args_list[1][0][0])
+    items_query = str(mock_db.execute.call_args_list[0][0][0])
 
     assert ("LIKE" in items_query.upper()) is has_filter
 
@@ -269,22 +277,3 @@ async def test_list_players_route_page_size_param_200() -> None:
 
     assert status_code == 200
     assert body["totalPages"] == 3
-
-
-# Verifica que FastAPI rechace valores inválidos de paginación.
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "params",
-    [{"page": 0}, {"pageSize": 0}, {"pageSize": 101}],
-)
-async def test_list_players_route_invalid_pagination_422(
-    params: dict[str, int],
-) -> None:
-    status_code, body = await _http_get(
-        user=User(id="u-owner", username="o"),
-        mock_db=AsyncMock(),
-        params=params,
-    )
-
-    assert status_code == 422
-    assert body.get("error") == "VALIDATION_ERROR"

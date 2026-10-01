@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
@@ -20,9 +20,8 @@ async def list_club_players(
     id: str,
     db: DbSessionDep,
     q: str | None = None,
-    # query sirve para configurar parametros que vienen en la url
-    page: int = Query(default=1, ge=1),  # que pagina quiero obtener
-    pageSize: int = Query(default=50, ge=1, le=100),  # Cuantos jugadores entran por pagina
+    page: int | None = None,
+    pageSize: int = 10,
     current_user: User = Depends(get_current_user),
 ) -> PlayerListResponse:
     return await list_club_players_service(
