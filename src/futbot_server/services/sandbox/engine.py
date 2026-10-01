@@ -4,7 +4,7 @@ from typing import Any
 # Constantes Fisicas
 CANCHA_LARGO = 1000.0
 CANCHA_ANCHO = 600.0
-FRICCION = 0.85
+FRICCION = 0.70
 PELOTA_RADIO = 5.0
 JUGADOR_RADIO = 10.0
 
