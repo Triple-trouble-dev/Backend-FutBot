@@ -28,4 +28,5 @@ async def get_player_by_id_endpoint(
     id: str,
     current_user: User = Depends(get_current_user),
 ) -> PlayerResponse:
-    return PlayerResponse.model_validate(get_players_by_id(db, id, current_user))
+    player = await get_players_by_id(db, id, current_user)
+    return PlayerResponse.model_validate(player)

@@ -7,7 +7,7 @@ from futbot_server.core.dependecies import get_current_user
 from futbot_server.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from futbot_server.models.club import Club
 from futbot_server.models.player import Player
-from futbot_server.services.players import get_player_for_owner, update_behavior
+from futbot_server.services.players import get_player_for_owner, list_players_club, update_behavior
 
 
 # ---------------------------------------------------------------------------------
@@ -189,3 +189,132 @@ async def test_get_current_user_user_not_found():
         pytest.raises(UnauthorizedError),
     ):
         await get_current_user(token="token-valido", db=mock_db)
+
+
+# --- Utilidad para sortear el bloqueo de Pydantic con MagicMock ---
+class MockPlayerModel:
+    def __init__(self, **kwargs):
+        for k, v in kwargs.items():
+            setattr(self, k, v)
+
+
+# ---------------------------------------------------------------------------------
+# Tests para GET /clubs/{id}/players (Capa de Servicio)
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_list_club_players_success():
+    mock_db = AsyncMock()
+    user = MagicMock(id="user-1")
+
+    # 1. Simulamos validación inicial (db.get)
+    mock_db.get.return_value = MagicMock(owner_id="user-1")
+
+    # 2. Simulamos total de items (db.execute -> scalar_one)
+    mock_count_result = MagicMock()
+    mock_count_result.scalar_one.return_value = 2
+
+    # 3. Usamos la clase MockPlayerModel en lugar de MagicMock para Pydantic
+    player1 = MockPlayerModel(
+        id="p1",
+        name="Lionel",
+        club_id="club-1",
+        power=60,
+        agility=60,
+        control=60,
+        speed=60,
+        strength=60,
+        is_active=True,
+        number=10,
+        behavior_id=None,
+    )
+    player2 = MockPlayerModel(
+        id="p2",
+        name="Cristiano",
+        club_id="club-1",
+        power=60,
+        agility=60,
+        control=60,
+        speed=60,
+        strength=60,
+        is_active=True,
+        number=7,
+        behavior_id="behav-1",
+    )
+
+    mock_items_result = MagicMock()
+    mock_items_result.scalars().all.return_value = [player1, player2]
+
+    # Asignamos las llamadas consecutivas a db.execute
+    mock_db.execute.side_effect = [mock_count_result, mock_items_result]
+
+    result = await list_players_club(
+        mock_db, club_id="club-1", page=1, page_size=10, q=None, user=user
+    )
+
+    assert result.meta.totalItems == 2
+    assert len(result.data) == 2
+    assert result.data[0].name == "Lionel"
+
+
+@pytest.mark.asyncio
+async def test_list_club_players_club_not_found():
+    mock_db = AsyncMock()
+    user = MagicMock(id="user-1")
+
+    # El club no existe (falla en la validación inicial)
+    mock_db.get.return_value = None
+
+    with pytest.raises(NotFoundError):
+        await list_players_club(
+            mock_db, club_id="club-inexistente", page=1, page_size=10, q=None, user=user
+        )
+
+
+# ---------------------------------------------------------------------------------
+# Tests para GET /players/{id} (Capa de Endpoint / HTTP)
+# ---------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@patch("futbot_server.api.routes.players.get_players_by_id")
+async def test_get_player_detail_returns_pacss_and_behavior(
+    mock_get_player, async_client, auth_headers
+):
+    # Usamos la clase MockPlayerModel que creamos antes
+    mock_player = MockPlayerModel(
+        id="player-1",
+        club_id="club-1",
+        behavior_id="behavior-123",
+        name="Jugador Estrella",
+        number=10,
+        power=85,
+        agility=80,
+        control=90,
+        speed=75,
+        strength=70,
+        is_active=True,
+    )
+    mock_get_player.return_value = mock_player
+
+    # Usamos async_client y agregamos await
+    response = await async_client.get("/players/player-1", headers=auth_headers)
+
+    assert response.status_code == 200
+    data = response.json()
+
+    assert data["name"] == "Jugador Estrella"
+    assert data["behavior_id"] == "behavior-123"
+    assert data["power"] == 85
+
+
+# --- Test 2 ---
+@pytest.mark.asyncio
+@patch("futbot_server.api.routes.players.get_players_by_id")
+async def test_get_player_detail_not_found_endpoint(mock_get_player, async_client, auth_headers):
+    # Simulamos que el servicio interno explota porque no encuentra al jugador
+    mock_get_player.side_effect = NotFoundError("Jugador no encontrado")
+
+    # Usamos async_client y agregamos await
+    response = await async_client.get("/players/jugador-fantasma", headers=auth_headers)
+
+    assert response.status_code == 404

@@ -67,6 +67,13 @@ async def list_players_club(
     q: str | None = None,
     user: User | None = None,
 ) -> PaginatedPlayerResponse:
+    club = await db.get(Club, club_id)
+    if not club:
+        raise NotFoundError("El club especificado no existe.")
+
+    if user and club.owner_id != user.id:
+        raise ForbiddenError("No tienes acceso a los jugadores de este club.")
+
     safe_page = max(1, page)
     safe_page_size = max(1, page_size)
 
