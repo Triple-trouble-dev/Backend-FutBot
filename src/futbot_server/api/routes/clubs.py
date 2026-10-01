@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, Form, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
@@ -11,7 +11,9 @@ from futbot_server.schemas.club import (
     PlayerCreateRequest,
     PlayerCreateResponse,
 )
+from futbot_server.schemas.players import PaginatedPlayerResponse
 from futbot_server.services.club import create_club_service, create_player
+from futbot_server.services.players import list_players_club
 
 router = APIRouter(prefix="/clubs", tags=["Clubes"])
 
@@ -63,3 +65,24 @@ async def create_player_endpoint(
     new_player = await create_player(db, data, id, current_user)
 
     return PlayerCreateResponse.model_validate(new_player)
+
+
+@router.get("/{id}/players", response_model=PaginatedPlayerResponse, status_code=200)
+async def get_club_players_list(
+    db: DbSessionDep,
+    id: str,
+    q: str | None = None,
+    page: int = Query(default=1, ge=1),
+    pageSize: int = Query(default=10, ge=1, le=100),
+    page_size: int | None = Query(default=None, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+) -> PaginatedPlayerResponse:
+    effective_page_size = page_size if page_size is not None else pageSize
+    return await list_players_club(
+        db=db,
+        club_id=id,
+        page=page,
+        page_size=effective_page_size,
+        q=q,
+        user=current_user,
+    )

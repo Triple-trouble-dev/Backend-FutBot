@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class PlayerBehaviorUpdateRequest(BaseModel):
@@ -20,3 +20,36 @@ class PlayerResponse(BaseModel):
     speed: int
     strength: int
     is_active: bool
+
+
+class PaginationMeta(BaseModel):
+    totalItems: int = Field(
+        ...,
+        ge=0,
+        examples=[45],
+    )
+    itemCount: int = Field(
+        ...,
+        ge=0,
+        examples=[10],
+    )
+    itemsPerPage: int = Field(
+        ...,
+        ge=1,
+        examples=[10],
+    )
+    totalPages: int = Field(
+        ...,
+        ge=0,
+        examples=[5],
+    )
+    currentPage: int = Field(
+        ...,
+        ge=1,
+        examples=[1],
+    )
+
+
+class PaginatedPlayerResponse(BaseModel):
+    data: list[PlayerResponse]
+    meta: PaginationMeta
