@@ -6,7 +6,9 @@ from sqlalchemy.orm import joinedload
 
 from futbot_server.core.exceptions import (
     BadRequestError,
+    ForbiddenError,
     NotFoundError,
+    ValidationError,
 )
 from futbot_server.models import FriendRequest, Friendship, User
 from futbot_server.models.enums import RequestStatus
@@ -79,18 +81,18 @@ async def respond_friend_request(
         raise NotFoundError("Solicitud de amistad no encontrada")
 
     if status == RequestStatus.PENDING:
-        raise BadRequestError(
+        raise ValidationError(
             "No podes elejir un estatus PENDING, tiene que ser ACCEPTED o REJECTED"
         )
 
     if friend_request.receiver_id != current_user_id:
-        raise BadRequestError(message="No tienes permiso para responder esta solicitud")
+        raise ForbiddenError(message="No tienes permiso para responder esta solicitud")
 
     if friend_request.status != RequestStatus.PENDING:
         raise BadRequestError("La solicitud ya fue respondida previamente")
 
-    # search if theres already firendship between the two users
-    firendship_query = await db.execute(
+    # search if there is already friendship between the two users
+    friendship_query = await db.execute(
         select(Friendship).where(
             or_(
                 and_(
@@ -104,19 +106,17 @@ async def respond_friend_request(
             ),
         )
     )
-    if firendship_query.scalar_one_or_none() is not None:
+    if friendship_query.scalar_one_or_none() is not None:
         raise BadRequestError(message="Ya son amigos")
 
-    # since its either ACCEPTED or REJECTED we change it here
+    # since it is either accepted or rejected we change status here
     friend_request.status = status
 
     if status == RequestStatus.ACCEPTED:
         friendship = Friendship(
             user_id=friend_request.sender_id,
-            # or current_user_id, in the precondition of this function both are the same
             friend_id=friend_request.receiver_id,
         )
-
         db.add(friendship)
 
     await db.commit()
