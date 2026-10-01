@@ -37,13 +37,11 @@ async def list_behaviors(
 
 @router.post("", response_model=BehaviorResponse, status_code=201)
 async def create_behavior_endpoint(
-    club_id: str,  # Cambiado de 'id' a 'club_id' para igualar al servicio
     data: BehaviorCreate,
     db: DbSessionDep,
     current_user: User = Depends(get_current_user),
 ) -> BehaviorResponse:
-    # Se pasa club_id al servicio
-    behavior = await create_behavior(db, data, club_id, current_user)
+    behavior = await create_behavior(db, data, current_user)
     return BehaviorResponse.model_validate(behavior)
 
 
@@ -55,7 +53,6 @@ async def get_behavior(
     if not behavior:
         raise NotFoundError(message="El comportamiento no existe")
 
-    # SOLUCIÓN: Buscamos el club al que pertenece el comportamiento para validar al dueño
     club = await db.get(Club, behavior.club_id)
     if not club or club.owner_id != current_user.id:
         raise ForbiddenError(message="No tienes permiso para ver este comportamiento")

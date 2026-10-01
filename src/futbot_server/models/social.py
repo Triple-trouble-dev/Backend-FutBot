@@ -5,13 +5,13 @@ Modelado de entidades: Friendships, FriendRequests, FriendlyInvites.
 from typing import TYPE_CHECKING
 
 from sqlalchemy import ForeignKey, String, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from futbot_server.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from futbot_server.models.enums import FriendlyStatus, RequestStatus
 
 if TYPE_CHECKING:
-    pass
+    from futbot_server.models.user import User
 
 
 class Friendship(Base, UUIDPrimaryKeyMixin, TimestampMixin):
@@ -32,6 +32,10 @@ class Friendship(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         index=True,
         nullable=False,
     )
+
+    # para saber donde buscar....
+    user: Mapped["User"] = relationship("User", foreign_keys=[user_id])
+    friend: Mapped["User"] = relationship("User", foreign_keys=[friend_id])
 
 
 class FriendRequest(Base, UUIDPrimaryKeyMixin, TimestampMixin):

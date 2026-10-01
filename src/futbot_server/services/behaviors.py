@@ -26,13 +26,17 @@ async def get_club_for_owner(db: AsyncSession, club_id: str, current_user: User)
     return club
 
 
-async def create_behavior(
-    db: AsyncSession, data: BehaviorCreate, club_id: str, current_user: User
-) -> Behavior:
-    get_club = await get_club_for_owner(db, club_id, current_user)
+async def get_club_from_user(db: AsyncSession, current_user: User) -> Club:
+    if current_user.club is None:
+        raise NotFoundError("Club no encontrado")
+    return current_user.club
+
+
+async def create_behavior(db: AsyncSession, data: BehaviorCreate, current_user: User) -> Behavior:
+    get_club = await get_club_from_user(db, current_user)
 
     new_Behavior = Behavior(
-        club_id=club_id,
+        club_id=get_club.id,
         name=data.name,
         code=data.code,
         club=get_club,
