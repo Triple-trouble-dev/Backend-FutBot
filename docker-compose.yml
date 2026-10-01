@@ -50,6 +50,21 @@ services:
       timeout: 5s
       retries: 5
 
+  createbuckets:
+    image: cgr.dev/chainguard/minio:latest
+    container_name: futbot-createbuckets
+    env_file:
+      - .env
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${S3_ACCESS_KEY:-futbot_minio_user} ${S3_SECRET_KEY:-futbot_minio_password};
+      mc mb --ignore-existing local/${S3_BUCKET_NAME:-futbot-uploads};
+      mc anonymous set download local/${S3_BUCKET_NAME:-futbot-uploads};
+      exit 0;
+      "
 
   api:
     build:
