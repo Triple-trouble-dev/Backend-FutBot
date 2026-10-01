@@ -38,7 +38,10 @@ def _make_players(count: int) -> list[Player]:
 # Crea una base de datos simulada para los tests del service.
 # Permite definir cuántos jugadores existen y cuáles devuelve la consulta.
 def _make_mock_db(
-    total: int = 0, players: list[Player] | None = None, owner_id: str = "u-owner"
+    total: int = 0,
+    players: list[Player] | None = None,
+    owner_id: str = "u-owner",
+    paginated: bool = False,
 ) -> AsyncMock:
     mock_db = AsyncMock()
     mock_db.get.return_value = Club(id="c-1", owner_id=owner_id, name="Club Test")
@@ -49,16 +52,10 @@ def _make_mock_db(
     items_result = MagicMock()
     items_result.scalars.return_value.all.return_value = players or []
 
-    # Entender
-    async def execute(query: Any) -> MagicMock:
-        query_string = str(query)
-
-        if "count" in query_string.lower():
-            return count_result
-
-        return items_result
-
-    mock_db.execute.side_effect = execute
+    if paginated:
+        mock_db.execute.side_effect = [count_result, items_result]
+    else:
+        mock_db.execute.return_value = items_result
 
     return mock_db
 
@@ -153,7 +150,7 @@ async def test_list_players_service_total_pages(
     page_size: int,
     expected_pages: int,
 ) -> None:
-    mock_db = _make_mock_db(total=total)
+    mock_db = _make_mock_db(total=total, paginated=True)
     user = User(id="u-owner", username="owner")
 
     result = await list_club_players_service(
@@ -267,7 +264,7 @@ async def test_list_players_route_non_owner_omits_behavior_id_200() -> None:
 # y que totalPages se calcule según pageSize.
 @pytest.mark.asyncio
 async def test_list_players_route_page_size_param_200() -> None:
-    mock_db = _make_mock_db(total=5)
+    mock_db = _make_mock_db(total=5, paginated=True)
 
     status_code, body = await _http_get(
         user=User(id="u-owner", username="o"),
