@@ -4,6 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from futbot_server.models import User
+from futbot_server.models.enums import OnboardingState
 from futbot_server.schemas.users import UserSearchItem, UserSearchResponse
 
 
@@ -36,3 +37,14 @@ async def search_users(
     return UserSearchResponse(
         items=[UserSearchItem.model_validate(user) for user in users], total_pages=tot_pages
     )
+
+
+async def update_onboarding(db: AsyncSession, user_id: str, status: OnboardingState) -> User | None:
+    user = await db.get(User, user_id)
+
+    if user:
+        user.onboarding_status = status
+        await db.commit()
+        await db.refresh(user)
+
+    return user
