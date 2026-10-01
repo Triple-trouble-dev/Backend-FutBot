@@ -5,6 +5,14 @@ Tipos Enums que van a ser usados dentro de la DB
 from enum import StrEnum
 
 
+class OnboardingState(StrEnum):
+    ACCOUNT = "account"
+    CLUB = "club"
+    PLAYERS = "players"
+    LINEUP = "lineup"
+    COMPLETED = "completed"
+
+
 class LineupRole(StrEnum):
     STARTER = "starter"
     SUBSTITUTE = "substitute"

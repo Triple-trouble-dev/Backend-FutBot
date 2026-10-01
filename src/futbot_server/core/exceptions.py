@@ -9,7 +9,7 @@ DEFAULT_ERROR_CODES: dict[int, str] = {
     status.HTTP_403_FORBIDDEN: "FORBIDDEN",
     status.HTTP_404_NOT_FOUND: "NOT_FOUND",
     status.HTTP_409_CONFLICT: "CONFLICT",
-    status.HTTP_422_UNPROCESSABLE_ENTITY: "VALIDATION_ERROR",
+    status.HTTP_422_UNPROCESSABLE_CONTENT: "VALIDATION_ERROR",
     status.HTTP_500_INTERNAL_SERVER_ERROR: "INTERNAL_SERVER_ERROR",
 }
 
@@ -55,7 +55,7 @@ class ConflictError(AppError):
 
 class ValidationError(AppError):
     def __init__(self, message: str = "Datos inválidos", error: str = "VALIDATION_ERROR") -> None:
-        super().__init__(status.HTTP_422_UNPROCESSABLE_ENTITY, error, message)
+        super().__init__(status.HTTP_422_UNPROCESSABLE_CONTENT, error, message)
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -91,6 +91,6 @@ def register_exception_handlers(app: FastAPI) -> None:
             readable_message = "Datos inválidos"
 
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={"error": "VALIDATION_ERROR", "message": readable_message},
         )

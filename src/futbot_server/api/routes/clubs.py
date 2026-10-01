@@ -1,23 +1,65 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
-from futbot_server.models.club import Club
+from futbot_server.core.exceptions import ValidationError  # o la que uses para 422/400
+from futbot_server.core.storage import ALLOWED_CONTENT_TYPES, MAX_AVATAR_SIZE_BYTES
 from futbot_server.models.user import User
-from futbot_server.schemas.club import ClubCreate, ClubResponse
-from futbot_server.services.club import create_club_service
+from futbot_server.schemas.club import (
+    ClubCreate,
+    ClubCreateResponse,
+    PlayerCreateRequest,
+    PlayerCreateResponse,
+)
+from futbot_server.services.club import create_club_service, create_player
 
 router = APIRouter(prefix="/clubs", tags=["Clubes"])
 
 
-@router.post("", status_code=201, response_model=ClubResponse)
+@router.post("", status_code=status.HTTP_201_CREATED, response_model=ClubCreateResponse)
+# cuando el endpoint recibe multipart/form-data,
+# todos los campos que no sean el archivo tienen que declararse explícitamente como Form(...)
 async def create_club(
-    club_data: ClubCreate,
     db: DbSessionDep,
+    name: str = Form(...),
+    primary_color: str = Form(...),
+    secondary_color: str = Form(...),
+    avatar: UploadFile = File(...),
     user_from_token: User = Depends(get_current_user),
-) -> Club:
-    return await create_club_service(
+) -> ClubCreateResponse:
+    if avatar.content_type not in ALLOWED_CONTENT_TYPES:
+        raise ValidationError("El avatar debe ser una imagen PNG, JPEG o WEBP")
+
+    contents = await avatar.read()
+    if len(contents) > MAX_AVATAR_SIZE_BYTES:
+        raise ValidationError("El avatar no puede superar los 2 MB")
+    await avatar.seek(0)
+
+    club_data = ClubCreate(
+        name=name,
+        primary_color=primary_color,
+        secondary_color=secondary_color,
+    )
+
+    club = await create_club_service(
         db=db,
         user=user_from_token,
         club_data=club_data,
+        avatar_file=avatar.file,
+        avatar_content_type=avatar.content_type or "application/octet-stream",
+        avatar_filename=avatar.filename or "avatar.png",
     )
+
+    return ClubCreateResponse.model_validate(club)
+
+
+@router.post("/{id}/players", response_model=PlayerCreateResponse, status_code=201)
+async def create_player_endpoint(
+    data: PlayerCreateRequest,
+    db: DbSessionDep,
+    id: str,
+    current_user: User = Depends(get_current_user),
+) -> PlayerCreateResponse:
+    new_player = await create_player(db, data, id, current_user)
+
+    return PlayerCreateResponse.model_validate(new_player)
