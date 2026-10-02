@@ -123,7 +123,5 @@ async def respond_friend_request(
     await db.refresh(friend_request)
 
     return FriendRequestResponse(
-        sender_id=friend_request.sender_id,
-        receiver_id=friend_request.receiver_id,
         status=friend_request.status,
     )
