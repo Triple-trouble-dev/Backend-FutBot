@@ -3,8 +3,15 @@ from fastapi import APIRouter, Depends, Query, status
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
 from futbot_server.models import User
-from futbot_server.schemas.friends import FriendSearchResponse
-from futbot_server.services.friends import search_friends
+from futbot_server.schemas.friends import (
+    FriendRequestDecision,
+    FriendRequestResponse,
+    FriendSearchResponse,
+)
+from futbot_server.services.friends import (
+    respond_friend_request,
+    search_friends,
+)
 
 router = APIRouter(prefix="/friends", tags=["Amigos"])
 
@@ -24,3 +31,18 @@ async def list_friends(
 # porque su nombre en la URL coincide con el de Python;
 # page_size usa Query(alias=...) porque en la URL es "pageSize"
 # (camelCase) pero en Python es "page_size".
+
+
+@router.patch("/requests/{id}", response_model=FriendRequestResponse, status_code=200)
+async def update_friend_request(
+    id: str,
+    data: FriendRequestDecision,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> FriendRequestResponse:
+    return await respond_friend_request(
+        db=db,
+        current_user_id=current_user.id,
+        request_id=id,
+        status=data.status,
+    )
