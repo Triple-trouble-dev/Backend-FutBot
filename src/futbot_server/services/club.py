@@ -5,10 +5,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from futbot_server.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from futbot_server.core.storage import upload_avatar
-from futbot_server.models.club import Club
+from futbot_server.models.club import Club, Lineup, LineupPlayer
+from futbot_server.models.enums import LineupRole
 from futbot_server.models.player import Player
 from futbot_server.models.user import User
-from futbot_server.schemas.club import ClubCreate, PlayerCreateRequest
+from futbot_server.schemas.club import (
+    ClubCreate,
+    GetLineupResponse,
+    LineupStarterResponse,
+    PlayerCreateRequest,
+)
 
 
 # funcs aux --------------------------------
@@ -30,6 +36,18 @@ async def check_unique_number_player(db: AsyncSession, club_id: str, player_numb
     existing_player = result.scalar_one_or_none()
 
     return existing_player is None
+
+
+async def get_lineup_players(db: AsyncSession, club: Club, role: LineupRole) -> list[LineupPlayer]:
+
+    lineup = select(LineupPlayer).where(LineupPlayer.lineup_id == club.lineup_id)
+    filtered_lineup = lineup.where(LineupPlayer.role == role)
+
+    if role == LineupRole.STARTER:
+        filtered_lineup = filtered_lineup.order_by(LineupPlayer.order)
+
+    result = await db.execute(filtered_lineup)
+    return list(result.scalars().all())
 
 
 # fin -------------------------------------
@@ -63,9 +81,6 @@ async def create_player(
     return new_player
 
 
-# ----------------------------------------------------------------
-
-
 async def create_club_service(
     db: AsyncSession,
     user: User,
@@ -97,3 +112,23 @@ async def create_club_service(
     await db.rollback()
     await db.refresh(club)
     return club
+
+
+async def get_lineup(db: AsyncSession, club_id: str, current_user: User) -> GetLineupResponse:
+    club = await get_club_for_owner(db, club_id, current_user)
+    lineup = await db.get(Lineup, club.lineup_id)
+
+    # NO DEBERIA PASAR pero mypy se enoja
+    if lineup is None:
+        raise NotFoundError("Lineup no encontrado")
+    formation_l = lineup.positions
+
+    list_substitutes = await get_lineup_players(db, club, LineupRole.SUBSTITUTE)
+    list_starters = await get_lineup_players(db, club, LineupRole.STARTER)
+
+    starters_l = [LineupStarterResponse.model_validate(player) for player in list_starters]
+    substitutes_l = []
+
+    for lineup_player in list_substitutes:
+        substitutes_l.append(lineup_player.player_id)
+    return GetLineupResponse(formation=formation_l, starters=starters_l, substitutes=substitutes_l)

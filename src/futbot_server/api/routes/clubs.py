@@ -8,11 +8,12 @@ from futbot_server.models.user import User
 from futbot_server.schemas.club import (
     ClubCreate,
     ClubCreateResponse,
+    GetLineupResponse,
     PlayerCreateRequest,
     PlayerCreateResponse,
 )
 from futbot_server.schemas.players import PlayerSearchResponse
-from futbot_server.services.club import create_club_service, create_player
+from futbot_server.services.club import create_club_service, create_player, get_lineup
 from futbot_server.services.players import list_players_club
 
 router = APIRouter(prefix="/clubs", tags=["Clubes"])
@@ -86,3 +87,11 @@ async def get_club_players_list(
         q=q,
         user=current_user,
     )
+
+
+@router.get("/{id}/lineup", response_model=GetLineupResponse, status_code=status.HTTP_200_OK)
+async def get_club_lineup(
+    db: DbSessionDep, id: str, current_user: User = Depends(get_current_user)
+) -> GetLineupResponse:
+    lineup = await get_lineup(db, id, current_user)
+    return lineup

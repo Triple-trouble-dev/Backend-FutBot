@@ -23,7 +23,9 @@ class ClubCreateResponse(BaseModel):
     secondary_color: str
 
 
-# --------------------------------------------------------------------------------
+# -----------------------------------------------------------
+# Crear jugador ---------------------------------------------
+# -----------------------------------------------------------
 # Input del cliente.
 class PlayerCreateRequest(BaseModel):
     name: str = Field(max_length=30)
@@ -57,3 +59,21 @@ class PlayerCreateResponse(BaseModel):
     speed: int
     strength: int
     is_active: bool
+
+
+# -----------------------------------------------------------
+# Obtener lineup club ---------------------------------------
+# -----------------------------------------------------------
+class LineupStarterResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    order: int
+
+
+class GetLineupResponse(BaseModel):
+    # se construir armando un diccionario a mano, no desde un objeto único.
+    # ie nunca vamos a hacer .formation .starters, etc
+    formation: str  # en la bbdd sale como positions
+    starters: list[LineupStarterResponse]
+    substitutes: list[str]
