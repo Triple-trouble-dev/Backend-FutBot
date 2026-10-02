@@ -1,5 +1,6 @@
 import asyncio
 import json
+from collections.abc import Coroutine
 from typing import Any
 
 from fastapi import WebSocket
@@ -28,12 +29,10 @@ class ConnectionManager:
         )
 
 
-ws_manager = ConnectionManager()
-
-
 class MatchController:
     def __init__(self, orchestrator: MatchOrchestrator) -> None:
         self.orchestrator = orchestrator
+        self.ws_manager = ConnectionManager()
 
         # Tipamos explícitamente para que acepte diccionarios o None
         self.subs_queue: dict[str, dict[str, Any] | None] = {"home": None, "away": None}
@@ -43,6 +42,15 @@ class MatchController:
         self.orchestrator.en_gol.append(self.on_goal)
         self.orchestrator.en_pausa.append(self.on_pause)
 
+    def _fire_event(self, coro: Coroutine[Any, Any, None]) -> None:
+        """Despacha la tarea asíncrona de forma segura tanto en prod como en tests."""
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(coro)
+        except RuntimeError:
+            # Si no hay loop (como en pytest), lo ejecutamos sincrónicamente
+            asyncio.run(coro)
+
     def on_tick_update(self, state: dict[str, Any]) -> None:
         payload = {
             "event": "tick_update",
@@ -51,15 +59,15 @@ class MatchController:
             "ball": state["ball"]["position"],
             "players": {pid: p["position"] for pid, p in state["players"].items()},
         }
-        asyncio.create_task(ws_manager.broadcast(payload))
+        self._fire_event(self.ws_manager.broadcast(payload))
 
     def on_goal(self, team: str, score: dict[str, int]) -> None:
-        asyncio.create_task(
-            ws_manager.broadcast({"event": "goal", "scoring_team": team, "new_score": score})
+        self._fire_event(
+            self.ws_manager.broadcast({"event": "goal", "scoring_team": team, "new_score": score})
         )
 
     def on_pause(self, reason: str) -> None:
-        asyncio.create_task(ws_manager.broadcast({"event": "match_pause", "reason": reason}))
+        self._fire_event(self.ws_manager.broadcast({"event": "match_pause", "reason": reason}))
         self._process_substitutions()
 
     def _process_substitutions(self) -> None:
@@ -105,5 +113,5 @@ class MatchController:
             self.subs_queue[team] = {"out_id": out_id, "in_id": in_id, "data": in_data}
 
     def handle_resume(self) -> None:
-        asyncio.create_task(ws_manager.broadcast({"event": "match_resume"}))
+        self._fire_event(self.ws_manager.broadcast({"event": "match_resume"}))
         self.orchestrator.resume()

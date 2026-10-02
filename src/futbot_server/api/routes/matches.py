@@ -3,7 +3,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from futbot_server.services.sandbox.livematch import MatchController, ws_manager
+from futbot_server.services.sandbox.livematch import MatchController
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
 # Aca se guardan los partidos en curso
@@ -13,9 +13,8 @@ active_matches: dict[str, dict[str, Any]] = {}
 router = APIRouter(prefix="/matches", tags=["Partidos"])
 
 
-# Falta terminarla a discutir API
 @router.post("/{match_id}/create")
-async def create_match(match_id: str) -> dict[str, str]:
+async def create_match(match_id: str, scripts: dict[str, str], duracion: int) -> dict[str, str]:
     if match_id in active_matches:
         raise HTTPException(status_code=400, detail="Match already exists")
 
@@ -26,9 +25,8 @@ async def create_match(match_id: str) -> dict[str, str]:
         "goals": {"home": [0.0, 300.0], "away": [1000.0, 300.0]},
         "players": {},
     }
-    scripts = {"bot-home": "...", "bot-away": "..."}
 
-    orchestrator = MatchOrchestrator(state, scripts, tps=30, duracion=300)
+    orchestrator = MatchOrchestrator(state, scripts, tps=30, duracion=duracion)
     controller = MatchController(orchestrator)
 
     active_matches[match_id] = {"orchestrator": orchestrator, "controller": controller}
@@ -45,7 +43,7 @@ async def match_stream(websocket: WebSocket, match_id: str) -> None:
 
     # Recuperamos el controller específico de este partido
     controller = active_matches[match_id]["controller"]
-    await ws_manager.connect(websocket)
+    await controller.ws_manager.connect(websocket)
 
     try:
         while True:
@@ -61,7 +59,7 @@ async def match_stream(websocket: WebSocket, match_id: str) -> None:
                 )
 
     except WebSocketDisconnect:
-        ws_manager.disconnect(websocket)
+        controller.ws_manager.disconnect(websocket)
 
 
 # Endpoint para disparar el inicio del partido
@@ -71,13 +69,14 @@ async def start_match(match_id: str) -> dict[str, str]:
         raise HTTPException(status_code=404, detail="Match not found")
 
     orchestrator = active_matches[match_id]["orchestrator"]
+    controller = active_matches[match_id]["controller"]
 
     # Tarea de fondo que corre el partido
     async def run_match_task() -> None:
         await orchestrator.run()
 
         # Cuando el while loop de run() termina, enviamos el evento final
-        await ws_manager.broadcast({"event": "match_end"})
+        await controller.ws_manager.broadcast({"event": "match_end"})
 
         del active_matches[match_id]
 
