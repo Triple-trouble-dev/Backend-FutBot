@@ -37,3 +37,7 @@ class UserSearchItem(BaseModel):
 class UserSearchResponse(BaseModel):
     items: list[UserSearchItem]
     total_pages: int = Field(serialization_alias="totalPages")
+
+
+class OnboardingUpdateRequest(BaseModel):
+    status: OnboardingState

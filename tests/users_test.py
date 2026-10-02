@@ -3,8 +3,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import jwt
 import pytest
 
+from futbot_server.api.routes.users import update_onboarding_endpoint
 from futbot_server.core.dependecies import get_current_user
-from futbot_server.core.exceptions import UnauthorizedError
+from futbot_server.core.exceptions import NotFoundError, UnauthorizedError
+from futbot_server.models.enums import OnboardingState
+from futbot_server.schemas.users import OnboardingUpdateRequest
+from futbot_server.services.users import update_onboarding
 
 
 @pytest.mark.asyncio
@@ -58,3 +62,100 @@ async def test_get_current_user_not_found_in_db(mock_decode):
         await get_current_user(token="valid.but.ghost.token", db=mock_db)
 
     assert "inválido o expirado" in str(exc_info.value).lower()
+
+
+@pytest.mark.asyncio
+@patch("futbot_server.api.routes.users.update_onboarding")
+async def test_update_onboarding_endpoint_success(mock_update_onboarding):
+    # Simulamos el body de la petición y el current user
+    request_data = OnboardingUpdateRequest(status=OnboardingState.COMPLETED)
+
+    mock_current_user = MagicMock()
+    mock_current_user.id = "mocked-uuid-1234"
+
+    mock_db = AsyncMock()
+
+    # Simulamos que el servicio devuelve el usuario actualizado
+    mock_updated_user = MagicMock()
+    mock_updated_user.id = "mocked-uuid-1234"
+    mock_update_onboarding.return_value = mock_updated_user
+
+    # Ejecutamos el endpoint directamente
+    response = await update_onboarding_endpoint(
+        request=request_data, db=mock_db, current_user=mock_current_user
+    )
+
+    # Validaciones
+    assert response == mock_updated_user
+    mock_update_onboarding.assert_called_once_with(
+        mock_db, "mocked-uuid-1234", OnboardingState.COMPLETED
+    )
+
+
+@pytest.mark.asyncio
+@patch("futbot_server.api.routes.users.update_onboarding")
+async def test_update_onboarding_endpoint_not_found(mock_update_onboarding):
+    request_data = OnboardingUpdateRequest(status=OnboardingState.COMPLETED)
+
+    mock_current_user = MagicMock()
+    mock_current_user.id = "mocked-uuid-1234"
+
+    mock_db = AsyncMock()
+
+    # Simulamos que el servicio NO encuentra al usuario (retorna None)
+    mock_update_onboarding.return_value = None
+
+    # Validamos que se lance la excepción HTTP 404
+    with pytest.raises(NotFoundError) as exc_info:
+        await update_onboarding_endpoint(
+            request=request_data, db=mock_db, current_user=mock_current_user
+        )
+
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.message == "Usuario no encontrado"
+    mock_update_onboarding.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_update_onboarding_success():
+    # Simulamos la base de datos y un usuario existente
+    mock_db = AsyncMock()
+    mock_user = MagicMock()
+    mock_user.id = "mocked-uuid-1234"
+    # Estado inicial simulado
+    mock_user.onboarding_status = OnboardingState.ACCOUNT
+
+    mock_db.get.return_value = mock_user
+
+    nuevo_estado = OnboardingState.COMPLETED
+
+    # Ejecutamos el servicio
+    result = await update_onboarding(db=mock_db, user_id="mocked-uuid-1234", status=nuevo_estado)
+
+    # Validaciones
+    assert result is not None
+    assert result.id == "mocked-uuid-1234"
+    assert result.onboarding_status == nuevo_estado
+
+    mock_db.get.assert_called_once()
+    mock_db.commit.assert_called_once()
+    mock_db.refresh.assert_called_once_with(mock_user)
+
+
+@pytest.mark.asyncio
+async def test_update_onboarding_not_found():
+    # Simulamos que la db no encuentra al usuario
+    mock_db = AsyncMock()
+    mock_db.get.return_value = None
+
+    # Ejecutamos el servicio
+    result = await update_onboarding(
+        db=mock_db, user_id="ghost-uuid", status=OnboardingState.COMPLETED
+    )
+
+    # Validaciones
+    assert result is None
+    mock_db.get.assert_called_once()
+    # Si no existe, no debe intentar guardar nada en DB
+    mock_db.commit.assert_not_called()
+    mock_db.refresh.assert_not_called()
