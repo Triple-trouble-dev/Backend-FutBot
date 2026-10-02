@@ -9,16 +9,14 @@ class BotContext:
         # Cola secuencial donde se guardan las primitivas de acción
         self.actions: list[dict[str, Any]] = []
 
-    # Primitivas de Acción (Encolan operaciones)
     def move(self, dx: float, dy: float) -> None:
-        self.actions.append({"type": "move", "dx": float(dx), "dy": float(dy)})
+        self.actions.append({"type": "move", "target": [float(dx), float(dy)]})
 
     def shoot(self, dx: float, dy: float, power: int, auto: bool) -> None:
         self.actions.append(
             {
                 "type": "shoot",
-                "dx": float(dx),
-                "dy": float(dy),
+                "target": [float(dx), float(dy)],
                 "power": int(power),
                 "auto": bool(auto),
             }
