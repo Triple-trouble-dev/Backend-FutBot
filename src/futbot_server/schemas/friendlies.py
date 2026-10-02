@@ -58,3 +58,8 @@ class FriendlyListResponse(BaseModel):
 class FriendlyListFilter(StrEnum):
     FINISHED = "finished"
     PENDING = "pending"
+
+
+class FriendlyListDirection(StrEnum):
+    SENT = "sent"
+    RECEIVED = "received"

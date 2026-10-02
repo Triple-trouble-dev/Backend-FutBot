@@ -6,6 +6,7 @@ from futbot_server.models.user import User
 from futbot_server.schemas.friendlies import (
     FriendlyCreateRequest,
     FriendlyCreateResponse,
+    FriendlyListDirection,
     FriendlyListFilter,
     FriendlyListResponse,
 )
@@ -27,9 +28,10 @@ async def create_friendly(
     )
 
 
-@router.get("users/me", response_model=FriendlyListResponse, status_code=status.HTTP_200_OK)
+@router.get("/users/me", response_model=FriendlyListResponse, status_code=status.HTTP_200_OK)
 async def list_of_friendlies(
     db: DbSessionDep,
+    direction: FriendlyListDirection | None,
     status: FriendlyListFilter | None = None,
     page: int | None = None,
     pageSize: int | None = 10,
@@ -41,4 +43,5 @@ async def list_of_friendlies(
         status=status,
         page=page,
         pageSize=pageSize,
+        direction=direction,
     )

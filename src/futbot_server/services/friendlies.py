@@ -18,6 +18,7 @@ from futbot_server.models.user import User
 from futbot_server.schemas.friendlies import (
     FriendlyCreateRequest,
     FriendlyCreateResponse,
+    FriendlyListDirection,
     FriendlyListFilter,
     FriendlyListItem,
     FriendlyListResponse,
@@ -149,13 +150,27 @@ async def friendly_list_service(
     page: int | None,
     pageSize: int | None,
     user: User,
+    direction: FriendlyListDirection | None,
 ) -> FriendlyListResponse:
+    # Paginas validas
+    if page is not None and page < 1:
+        raise BadRequestError(message="page debe ser mayor o igual a 1")
+    if pageSize is not None and pageSize < 1:
+        raise BadRequestError(message="pageSize debe ser mayor o igual a 1")
+
     # lista filter para traerme las invitaciones que me pertenecen
     filters = [or_(FriendlyInvite.sender_id == user.id, FriendlyInvite.opponent_id == user.id)]
 
     # Si status no es None clasificar por status
     if status is not None:
         filters.append(FriendlyInvite.status == status)
+
+    # filtro segun el club sea sender o reciber
+    if direction is not None:
+        if direction == FriendlyListDirection.SENT:
+            filters.append(FriendlyInvite.sender_id == user.id)
+        elif direction == FriendlyListDirection.RECEIVED:
+            filters.append(FriendlyInvite.opponent_id == user.id)
 
     # Consulta a la base de datos
     stmt = (
@@ -202,13 +217,6 @@ async def friendly_list_service(
         matches_by_id[friendly_match.id] = friendly_match
 
     # Armo respuesta
-    # por cada item:
-    # id de la invitacion v
-    # {id del club oponente, name del club oponente, avatar del club oponente}
-    # status: friendly status
-    # user_is_sender
-    # result (de match)
-
     items = []
     for invite in invites:
         user_is_sender = invite.sender_id == user.id
@@ -218,7 +226,9 @@ async def friendly_list_service(
         else:
             rival_user_id = invite.sender_id
 
-        rival_club = clubs_by_owner[rival_user_id]
+        rival_club = clubs_by_owner.get(rival_user_id)
+        if rival_club is None:
+            raise NotFoundError(message="El club del oponente no existe")
 
         if invite.match_id is not None:
             match = matches_by_id.get(invite.match_id)
