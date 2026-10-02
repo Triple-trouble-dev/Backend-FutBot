@@ -28,10 +28,6 @@ class BehaviorResponseItem(BaseModel):
         ...,
         examples=["Defense 1"],
     )
-    type: str | None = Field(
-        default=None,
-        examples=["defensive", "offensive", "balanced"],
-    )
 
 
 class PaginationMeta(BaseModel):
