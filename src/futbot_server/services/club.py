@@ -126,7 +126,9 @@ async def get_lineup(db: AsyncSession, club_id: str, current_user: User) -> GetL
     list_substitutes = await get_lineup_players(db, club, LineupRole.SUBSTITUTE)
     list_starters = await get_lineup_players(db, club, LineupRole.STARTER)
 
-    starters_l = [LineupStarterResponse.model_validate(player) for player in list_starters]
+    starters_l = [
+        LineupStarterResponse(id=player.player_id, order=player.order) for player in list_starters
+    ]
     substitutes_l = []
 
     for lineup_player in list_substitutes:
