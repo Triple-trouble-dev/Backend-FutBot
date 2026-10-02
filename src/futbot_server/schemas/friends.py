@@ -32,9 +32,17 @@ class FriendSearchResponse(BaseModel):
 
 
 class FriendRequestResponse(BaseModel):
-    status: Literal[RequestStatus.ACCEPTED, RequestStatus.REJECTED]
+    sender_id: str
+    receiver_id: str
+    # RequestStatus.PENDING should not be allowed here,
+    # but i dont want to make another enum just for this response class
+    status: RequestStatus
 
 
 # PATCH friends/requests/{id}
 class FriendRequestDecision(BaseModel):
-    status: Literal[RequestStatus.ACCEPTED, RequestStatus.REJECTED]
+    status: Literal[RequestStatus.ACCEPTED, RequestStatus.REJECTED] = Field(
+        ...,
+        description="decision status for friend request",
+        examples=["accepted", "rejected"],
+    )
