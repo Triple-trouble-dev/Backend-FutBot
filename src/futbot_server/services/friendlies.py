@@ -1,4 +1,6 @@
-from sqlalchemy import and_, or_, select
+import math
+
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from futbot_server.core.exceptions import (
@@ -8,11 +10,20 @@ from futbot_server.core.exceptions import (
     ValidationError,
 )
 from futbot_server.models.club import Club, Lineup, LineupPlayer
+from futbot_server.models.competition import Match
 from futbot_server.models.enums import FriendlyStatus, LineupRole
 from futbot_server.models.player import Player
 from futbot_server.models.social import FriendlyInvite
 from futbot_server.models.user import User
-from futbot_server.schemas.friendlies import FriendlyCreateRequest, FriendlyCreateResponse
+from futbot_server.schemas.friendlies import (
+    FriendlyCreateRequest,
+    FriendlyCreateResponse,
+    FriendlyListFilter,
+    FriendlyListItem,
+    FriendlyListResponse,
+    FriendlyOpponentClub,
+    FriendlyResult,
+)
 
 
 async def create_friendly_service(
@@ -129,3 +140,121 @@ async def create_friendly_service(
         sender_lineup_id=invite.sender_lineup_id,
         created_at=invite.created_at,
     )
+
+
+# Historial de amistosos del usuario, BD: FriendlyInvite
+async def friendly_list_service(
+    db: AsyncSession,
+    status: FriendlyListFilter | None,
+    page: int | None,
+    pageSize: int | None,
+    user: User,
+) -> FriendlyListResponse:
+    # lista filter para traerme las invitaciones que me pertenecen
+    filters = [or_(FriendlyInvite.sender_id == user.id, FriendlyInvite.opponent_id == user.id)]
+
+    # Si status no es None clasificar por status
+    if status is not None:
+        filters.append(FriendlyInvite.status == status)
+
+    # Consulta a la base de datos
+    stmt = (
+        select(FriendlyInvite)
+        .where(*filters)
+        .order_by(FriendlyInvite.created_at.desc(), FriendlyInvite.id.desc())
+    )
+
+    # Conteo y total_pages
+    count = select(func.count()).select_from(FriendlyInvite).where(*filters)
+    total_items = (await db.execute(count)).scalar_one()
+    if page is not None:
+        pageSize = pageSize or 10
+        stmt = stmt.offset((page - 1) * pageSize).limit(pageSize)
+        total_pages = math.ceil(total_items / pageSize)
+    elif total_items > 0:
+        total_pages = 1
+    else:
+        total_pages = 0
+
+    invites = (await db.execute(stmt)).scalars().all()
+
+    # Traigo los clubs del rival
+    rival_ids = set()  # Para consulta sin repetidos
+    for invite in invites:
+        if invite.sender_id == user.id:
+            rival_ids.add(invite.opponent_id)
+        else:
+            rival_ids.add(invite.sender_id)
+    stmt_clubs = select(Club).where(Club.owner_id.in_(rival_ids))
+    clubs = (await db.execute(stmt_clubs)).scalars().all()
+    clubs_by_owner = {}  # Diccionario para encontrar mas rapido
+    for club in clubs:
+        clubs_by_owner[club.owner_id] = club
+
+    # Traigo los partidos para saber el resultado
+    match_ids = set()
+    for invite in invites:
+        if invite.match_id is not None:
+            match_ids.add(invite.match_id)
+    matches = (await db.execute(select(Match).where(Match.id.in_(match_ids)))).scalars().all()
+    matches_by_id = {}
+    for friendly_match in matches:
+        matches_by_id[friendly_match.id] = friendly_match
+
+    # Armo respuesta
+    # por cada item:
+    # id de la invitacion v
+    # {id del club oponente, name del club oponente, avatar del club oponente}
+    # status: friendly status
+    # user_is_sender
+    # result (de match)
+
+    items = []
+    for invite in invites:
+        user_is_sender = invite.sender_id == user.id
+
+        if user_is_sender:
+            rival_user_id = invite.opponent_id
+        else:
+            rival_user_id = invite.sender_id
+
+        rival_club = clubs_by_owner[rival_user_id]
+
+        if invite.match_id is not None:
+            match = matches_by_id.get(invite.match_id)
+        else:
+            match = None
+
+        result = None
+        if invite.status == FriendlyStatus.FINISHED and match is not None:
+            if match.home_club_id == rival_club.id:
+                result = FriendlyResult(
+                    user_score=match.away_score,
+                    opponent_score=match.home_score,
+                )
+            else:
+                result = FriendlyResult(
+                    user_score=match.home_score,
+                    opponent_score=match.away_score,
+                )
+
+        items.append(
+            FriendlyListItem(
+                id=invite.id,
+                opponent_club=FriendlyOpponentClub(
+                    id=rival_club.id,
+                    name=rival_club.name,
+                    avatar_url=rival_club.avatar_url,
+                ),
+                status=invite.status,
+                user_is_sender=user_is_sender,
+                result=result,
+            )
+        )
+
+    response = FriendlyListResponse(
+        items=items,
+        total_pages=total_pages,
+    )
+
+    return response

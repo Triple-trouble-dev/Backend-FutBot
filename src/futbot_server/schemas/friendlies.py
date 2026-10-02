@@ -1,6 +1,9 @@
 from datetime import datetime
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
+
+from futbot_server.models.enums import FriendlyStatus
 
 
 class FriendlyStarter(BaseModel):
@@ -26,3 +29,32 @@ class FriendlyCreateResponse(BaseModel):
     status: str
     sender_lineup_id: str
     created_at: datetime
+
+
+class FriendlyOpponentClub(BaseModel):
+    id: str
+    name: str
+    avatar_url: str
+
+
+class FriendlyResult(BaseModel):
+    user_score: int
+    opponent_score: int
+
+
+class FriendlyListItem(BaseModel):
+    id: str
+    opponent_club: FriendlyOpponentClub
+    status: FriendlyStatus
+    user_is_sender: bool
+    result: FriendlyResult | None = None  # Es opcional en caso de que el partido no haya terminado
+
+
+class FriendlyListResponse(BaseModel):
+    items: list[FriendlyListItem]
+    total_pages: int = Field(serialization_alias="totalPages")
+
+
+class FriendlyListFilter(StrEnum):
+    FINISHED = "finished"
+    PENDING = "pending"
