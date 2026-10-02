@@ -31,7 +31,7 @@ async def create_friendly(
 @router.get("/users/me", response_model=FriendlyListResponse, status_code=status.HTTP_200_OK)
 async def list_of_friendlies(
     db: DbSessionDep,
-    direction: FriendlyListDirection | None,
+    direction: FriendlyListDirection | None = None,
     status: FriendlyListFilter | None = None,
     page: int | None = None,
     pageSize: int | None = 10,
