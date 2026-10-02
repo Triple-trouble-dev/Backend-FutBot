@@ -17,7 +17,6 @@ router = APIRouter(prefix="/behaviors", tags=["Comportamientos"])
 
 
 @router.get("", response_model=PaginatedBehaviorResponse, status_code=200)
-@router.get("", response_model=PaginatedBehaviorResponse, status_code=200)
 async def list_behaviors(
     db: DbSessionDep,
     q: str | None = None,
