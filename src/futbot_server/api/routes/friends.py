@@ -7,8 +7,10 @@ from futbot_server.schemas.friends import (
     FriendRequestDecision,
     FriendRequestResponse,
     FriendSearchResponse,
+    SendInvitationRequest,
 )
 from futbot_server.services.friends import (
+    generate_friend_request,
     respond_friend_request,
     search_friends,
 )
@@ -31,6 +33,16 @@ async def list_friends(
 # porque su nombre en la URL coincide con el de Python;
 # page_size usa Query(alias=...) porque en la URL es "pageSize"
 # (camelCase) pero en Python es "page_size".
+
+
+@router.post("/requests", response_model=FriendRequestResponse, status_code=status.HTTP_200_OK)
+async def send_friend_request(
+    db: DbSessionDep, body: SendInvitationRequest, current_user: User = Depends(get_current_user)
+) -> FriendRequestResponse:
+
+    friend_request = await generate_friend_request(db, body.user_id, current_user.id)
+
+    return FriendRequestResponse.model_validate(friend_request)
 
 
 @router.patch("/requests/{id}", response_model=FriendRequestResponse, status_code=200)

@@ -6,6 +6,7 @@ from sqlalchemy.orm import joinedload
 
 from futbot_server.core.exceptions import (
     BadRequestError,
+    ConflictError,
     ForbiddenError,
     NotFoundError,
     ValidationError,
@@ -127,3 +128,71 @@ async def respond_friend_request(
         receiver_id=friend_request.receiver_id,
         status=friend_request.status,
     )
+
+
+# auxiliares --------------------------
+async def exists_friendship_db(db: AsyncSession, user_id_1: str, user_id_2: str) -> bool:
+    friendship = await db.execute(
+        select(Friendship).where(
+            or_(
+                and_(Friendship.user_id == user_id_1, Friendship.friend_id == user_id_2),
+                and_(Friendship.user_id == user_id_2, Friendship.friend_id == user_id_1),
+            ),
+        )
+    )
+
+    result = friendship.scalar_one_or_none()
+    if result is not None:
+        return True
+
+    return False
+
+
+async def exists_request_db(db: AsyncSession, user_id_1: str, user_id_2: str) -> bool:
+    request = await db.execute(
+        select(FriendRequest).where(
+            or_(
+                and_(FriendRequest.receiver_id == user_id_1, FriendRequest.sender_id == user_id_2),
+                and_(FriendRequest.receiver_id == user_id_2, FriendRequest.sender_id == user_id_1),
+            ),
+            FriendRequest.status == RequestStatus.PENDING,
+        )
+    )
+
+    result = request.scalar_one_or_none()
+    if result is not None:
+        return True
+
+    return False
+
+
+# --------------------------------------------
+# Enviar solicitud de amistad ----------------
+# --------------------------------------------
+async def generate_friend_request(
+    db: AsyncSession, user_receiver_id: str, current_user_id: str
+) -> FriendRequest:
+    if user_receiver_id == current_user_id:
+        raise BadRequestError("Usuario receptor inválido") from None
+
+    user_reciver = await db.get(User, user_receiver_id)
+    exist_friendship = await exists_friendship_db(db, user_receiver_id, current_user_id)
+    exist_request = await exists_request_db(db, user_receiver_id, current_user_id)
+
+    if user_reciver is None:
+        raise NotFoundError("Usuario no encontrado") from None
+
+    if exist_friendship:
+        raise ConflictError("Los usuarios ya son amigos") from None
+
+    if exist_request:
+        raise ConflictError("Ya existe una solicitud pendiente") from None
+
+    new_friend_request = FriendRequest(
+        sender_id=current_user_id, receiver_id=user_receiver_id, status=RequestStatus.PENDING
+    )
+    db.add(new_friend_request)
+    await db.commit()
+    await db.refresh(new_friend_request)
+
+    return new_friend_request
