@@ -3,10 +3,29 @@ from fastapi import APIRouter, Depends
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
 from futbot_server.models.user import User
-from futbot_server.schemas.league import LeagueDetailResponse
-from futbot_server.services.league import get_league_detail
+from futbot_server.schemas.league import LeagueDetailResponse, LeagueItemResponse
+from futbot_server.services.league import get_league_detail, list_leagues
 
 router = APIRouter(prefix="/leagues", tags=["Ligas"])
+
+
+@router.get("", response_model=list[LeagueItemResponse], status_code=200)
+async def list_leagues_endpoint(
+    db: DbSessionDep,
+    q: str | None = None,
+    page: int | None = None,
+    pageSize: int | None = None,
+    page_size: int | None = None,
+    current_user: User = Depends(get_current_user),
+) -> list[LeagueItemResponse]:
+    """Return available or active leagues."""
+    effective_page_size = page_size if page_size is not None else pageSize
+    return await list_leagues(
+        db=db,
+        q=q,
+        page=page,
+        page_size=effective_page_size,
+    )
 
 
 @router.get("/{id}", response_model=LeagueDetailResponse, status_code=200)
