@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, status
 
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
 from futbot_server.models.user import User
-from futbot_server.schemas.league import LeagueDetailResponse
-from futbot_server.services.league import get_league_detail
+from futbot_server.schemas.league import CreateLeagueRequest, LeagueDetailResponse, LeagueResponse
+from futbot_server.services.league import create_league, get_league_detail
 
 router = APIRouter(prefix="/leagues", tags=["Ligas"])
 
@@ -20,3 +20,14 @@ async def get_league_detail_endpoint(
         league_id=id,
         current_user_id=current_user.id,
     )
+
+
+# ---------------------------------------------
+@router.post("/", response_model=LeagueResponse, status_code=status.HTTP_201_CREATED)
+async def create_league_endpoint(
+    data: CreateLeagueRequest,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> LeagueResponse:
+    new_league = await create_league(db, data, current_user)
+    return new_league
