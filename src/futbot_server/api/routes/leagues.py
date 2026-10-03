@@ -18,7 +18,6 @@ async def list_leagues_endpoint(
     page_size: int | None = None,
     current_user: User = Depends(get_current_user),
 ) -> list[LeagueItemResponse]:
-    """Return available or active leagues."""
     effective_page_size = page_size if page_size is not None else pageSize
     return await list_leagues(
         db=db,
