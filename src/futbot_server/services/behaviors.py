@@ -51,17 +51,19 @@ async def create_behavior(db: AsyncSession, data: BehaviorCreate, current_user: 
 
 async def list_behaviors_service(
     db: AsyncSession,
+    user: User,
     page: int = 1,
     page_size: int = 10,
     q: str | None = None,
-    user: User | None = None,
 ) -> PaginatedBehaviorResponse:
+    club = await get_club_from_user(db, user)
+
     # make sure it isnt negative
     safe_page = max(1, page)
     safe_page_size = max(1, page_size)
 
-    count_query = select(func.count(Behavior.id))
-    items_query = select(Behavior)
+    count_query = select(func.count(Behavior.id)).where(Behavior.club_id == club.id)
+    items_query = select(Behavior).where(Behavior.club_id == club.id)
 
     # filter by name if search term (q) is provided
     if q and q.strip():
@@ -90,7 +92,6 @@ async def list_behaviors_service(
         BehaviorResponseItem(
             id=str(b.id),
             name=b.name,
-            type=getattr(b, "type", None),
         )
         for b in behaviors
     ]

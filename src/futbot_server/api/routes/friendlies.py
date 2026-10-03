@@ -9,8 +9,14 @@ from futbot_server.schemas.friendlies import (
     FriendlyListDirection,
     FriendlyListFilter,
     FriendlyListResponse,
+    ResolveFriendlyRequest,
+    ResolveFriendlyResponse,
 )
-from futbot_server.services.friendlies import create_friendly_service, friendly_list_service
+from futbot_server.services.friendlies import (
+    create_friendly_service,
+    friendly_list_service,
+    resolve_friendly,
+)
 
 router = APIRouter(prefix="/friendlies", tags=["Amistosos"])
 
@@ -45,3 +51,19 @@ async def list_of_friendlies(
         pageSize=pageSize,
         direction=direction,
     )
+
+
+# ------------------------------------------
+# Aceptar-rechazar amistoso ----------------
+# ------------------------------------------
+@router.patch(
+    "/{invite_id}", response_model=ResolveFriendlyResponse, status_code=status.HTTP_200_OK
+)
+async def resolve_friendly_endpoint(
+    invite_id: str,
+    body: ResolveFriendlyRequest,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> ResolveFriendlyResponse:
+    friendly = await resolve_friendly(db, invite_id, body, current_user)
+    return friendly

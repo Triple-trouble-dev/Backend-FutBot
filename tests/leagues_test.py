@@ -1,0 +1,633 @@
+from collections.abc import AsyncGenerator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import jwt
+import pytest
+from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError as PydanticValidationError
+
+from futbot_server.core.config import settings
+from futbot_server.core.database import get_db_session
+from futbot_server.core.dependecies import get_current_user
+from futbot_server.core.exceptions import BadRequestError, NotFoundError
+from futbot_server.core.security import create_access_token
+from futbot_server.main import app
+from futbot_server.models.club import Club
+from futbot_server.models.competition import League
+from futbot_server.models.enums import LeagueStatus
+from futbot_server.models.user import User
+from futbot_server.schemas.league import LeagueDetailResponse, TeamDetailResponse
+from futbot_server.services.league import get_league_detail
+
+# Helpers
+
+
+def _make_sample_league(
+    league_id: str = "league-123",
+    name: str = "Liga Argentina de Robótica",
+    match_duration: int = 180,
+    min_teams: int = 4,
+    max_teams: int = 8,
+    is_private: bool = False,
+    status: LeagueStatus = LeagueStatus.PENDING,
+    host_club_id: str = "club-host-1",
+) -> League:
+    return League(
+        id=league_id,
+        name=name,
+        match_duration=match_duration,
+        min_teams=min_teams,
+        max_teams=max_teams,
+        is_private=is_private,
+        status=status,
+        host_club_id=host_club_id,
+    )
+
+
+def _make_sample_clubs() -> list[Club]:
+    return [
+        Club(
+            id="club-1",
+            name="Boca",
+            avatar_url="https://example.com/boca.png",
+            owner_id="user-1",
+        ),
+        Club(
+            id="club-2",
+            name="River",
+            avatar_url="https://example.com/river.png",
+            owner_id="user-2",
+        ),
+    ]
+
+
+def _make_mock_db(
+    league: League | None = None,
+    clubs: list[Club] | None = None,
+    user: User | None = None,
+) -> AsyncMock:
+    mock_db = AsyncMock()
+
+    # db.get dispatches User or League entity queries
+    def mock_get(entity: Any, ident: Any, *args: Any, **kwargs: Any) -> Any:
+        if entity is User:
+            return user
+        if entity is League:
+            return league
+        return None
+
+    mock_db.get.side_effect = mock_get
+
+    # execute query returns enrolled clubs from join
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = clubs or []
+    mock_db.execute.return_value = result
+
+    return mock_db
+
+
+async def _make_http_get(
+    league_id: str,
+    user: User | None = None,
+    mock_db: AsyncMock | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, Any]]:
+    if user is not None:
+        app.dependency_overrides[get_current_user] = lambda: user
+    else:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    if mock_db is not None:
+
+        async def _override_db() -> AsyncGenerator[AsyncMock, None]:
+            yield mock_db
+
+        app.dependency_overrides[get_db_session] = _override_db
+    else:
+        app.dependency_overrides.pop(get_db_session, None)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get(f"/leagues/{league_id}", headers=headers)
+            return response.status_code, response.json()
+    finally:
+        app.dependency_overrides.clear()
+
+
+# Service layer tests
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_league_detail_success_with_teams() -> None:
+    # valid league query returns full detail and enrolled clubs
+    league = _make_sample_league()
+    clubs = _make_sample_clubs()
+    mock_db = _make_mock_db(league=league, clubs=clubs)
+
+    result = await get_league_detail(db=mock_db, league_id=league.id)
+
+    assert isinstance(result, LeagueDetailResponse)
+    assert result.id == league.id
+    assert result.name == league.name
+    assert result.match_duration == 180
+    assert result.min_teams == 4
+    assert result.max_teams == 8
+    assert result.current_teams == 2
+    assert result.is_private is False
+    assert result.status == LeagueStatus.PENDING
+    assert result.host_club_id == league.host_club_id
+    assert len(result.teams) == 2
+    assert result.teams[0].club_id == "club-1"
+    assert result.teams[0].name == "Boca"
+    assert result.teams[0].avatar_url == "https://example.com/boca.png"
+    assert result.teams[1].club_id == "club-2"
+    assert result.teams[1].name == "River"
+
+    # verifies db lookups were executed
+    mock_db.get.assert_called_once_with(League, league.id)
+    mock_db.execute.assert_called_once()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_league_detail_success_without_teams() -> None:
+    # valid league query with zero enrolled clubs returns empty teams list
+    league = _make_sample_league()
+    mock_db = _make_mock_db(league=league, clubs=[])
+
+    result = await get_league_detail(db=mock_db, league_id=league.id)
+
+    assert isinstance(result, LeagueDetailResponse)
+    assert result.current_teams == 0
+    assert result.teams == []
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_league_detail_not_found() -> None:
+    # non-existent league id raises not found error
+    mock_db = _make_mock_db(league=None)
+
+    with pytest.raises(NotFoundError) as exc_info:
+        await get_league_detail(db=mock_db, league_id="inexistent-league-id")
+
+    assert "La liga no existe" in str(exc_info.value.message)
+    assert exc_info.value.status_code == 404
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_league_detail_empty_id_fails() -> None:
+    # empty league id raises bad request error before query
+    mock_db = AsyncMock()
+
+    with pytest.raises(BadRequestError) as exc_info:
+        await get_league_detail(db=mock_db, league_id="")
+
+    assert "El ID de la liga no puede estar vacío" in str(exc_info.value.message)
+    assert exc_info.value.status_code == 400
+    mock_db.get.assert_not_called()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_league_detail_whitespace_id_fails() -> None:
+    # whitespace only league id raises bad request error before query
+    mock_db = AsyncMock()
+
+    with pytest.raises(BadRequestError) as exc_info:
+        await get_league_detail(db=mock_db, league_id="    ")
+
+    assert "El ID de la liga no puede estar vacío" in str(exc_info.value.message)
+    assert exc_info.value.status_code == 400
+    mock_db.get.assert_not_called()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_league_detail_different_statuses_and_privacy() -> None:
+    # private league with in_progress status returns proper flags
+    league = _make_sample_league(
+        league_id="l-priv-prog",
+        is_private=True,
+        status=LeagueStatus.IN_PROGRESS,
+    )
+    mock_db = _make_mock_db(league=league, clubs=[])
+
+    result = await get_league_detail(db=mock_db, league_id=league.id)
+
+    assert result.is_private is True
+    assert result.status == LeagueStatus.IN_PROGRESS
+
+
+# Schema validation tests
+
+
+# ---------------------------------------------------------------------------------
+def test_team_detail_response_schema_valid() -> None:
+    # valid team detail serialization and field mapping
+    team = TeamDetailResponse(
+        club_id="club-1",
+        name="Boca",
+        avatar_url="https://example.com/boca.png",
+    )
+    assert team.club_id == "club-1"
+    assert team.name == "Boca"
+    assert team.avatar_url == "https://example.com/boca.png"
+
+
+# ---------------------------------------------------------------------------------
+def test_team_detail_response_schema_missing_fields() -> None:
+    # missing required fields in team detail raises validation error
+    with pytest.raises(PydanticValidationError):
+        TeamDetailResponse.model_validate({"club_id": "c1", "name": "Solo Nombre"})
+
+
+# ---------------------------------------------------------------------------------
+def test_league_detail_response_schema_valid() -> None:
+    # valid deserialization of complete league detail response
+    league_data = {
+        "id": "league-1",
+        "name": "Liga Pro",
+        "match_duration": 180,
+        "min_teams": 4,
+        "max_teams": 8,
+        "current_teams": 1,
+        "is_private": False,
+        "status": "pending",
+        "host_club_id": "club-host",
+        "teams": [
+            {
+                "club_id": "club-1",
+                "name": "Boca",
+                "avatar_url": "https://example.com/boca.png",
+            }
+        ],
+    }
+    response = LeagueDetailResponse.model_validate(league_data)
+    assert response.id == "league-1"
+    assert response.name == "Liga Pro"
+    assert response.match_duration == 180
+    assert response.min_teams == 4
+    assert response.max_teams == 8
+    assert response.current_teams == 1
+    assert response.is_private is False
+    assert response.status == LeagueStatus.PENDING
+    assert response.host_club_id == "club-host"
+    assert len(response.teams) == 1
+    assert response.teams[0].name == "Boca"
+
+
+# ---------------------------------------------------------------------------------
+def test_league_detail_response_schema_empty_teams() -> None:
+    # valid league detail with empty enrolled teams list
+    league_data = {
+        "id": "league-empty",
+        "name": "Liga Vacía",
+        "match_duration": 120,
+        "min_teams": 2,
+        "max_teams": 6,
+        "current_teams": 0,
+        "is_private": True,
+        "status": "pending",
+        "host_club_id": "club-host",
+        "teams": [],
+    }
+    response = LeagueDetailResponse.model_validate(league_data)
+    assert response.current_teams == 0
+    assert response.teams == []
+    assert response.is_private is True
+
+
+# ---------------------------------------------------------------------------------
+def test_league_detail_response_schema_all_statuses() -> None:
+    # valid deserialization with all allowed league status values
+    base_payload = {
+        "id": "l-1",
+        "name": "Liga",
+        "match_duration": 180,
+        "min_teams": 4,
+        "max_teams": 8,
+        "current_teams": 0,
+        "is_private": False,
+        "host_club_id": "c-1",
+        "teams": [],
+    }
+    for status_val in [
+        LeagueStatus.PENDING,
+        LeagueStatus.IN_PROGRESS,
+        LeagueStatus.FINISHED,
+    ]:
+        data = LeagueDetailResponse.model_validate({**base_payload, "status": status_val})
+        assert data.status == status_val
+
+
+# ---------------------------------------------------------------------------------
+def test_league_detail_response_schema_invalid_status() -> None:
+    # invalid status value raises pydantic validation error
+    payload = {
+        "id": "l-1",
+        "name": "Liga Inválida",
+        "match_duration": 180,
+        "min_teams": 4,
+        "max_teams": 8,
+        "current_teams": 0,
+        "is_private": False,
+        "status": "cancelled",
+        "host_club_id": "c-1",
+        "teams": [],
+    }
+    with pytest.raises(PydanticValidationError):
+        LeagueDetailResponse.model_validate(payload)
+
+
+# ---------------------------------------------------------------------------------
+def test_league_detail_response_schema_missing_fields() -> None:
+    # incomplete payload missing required fields raises validation error
+    with pytest.raises(PydanticValidationError):
+        LeagueDetailResponse.model_validate({"id": "l-1", "name": "Liga Incompleta"})
+
+
+# HTTP Route tests (GET /leagues/{id}) with status codes
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_unauthorized_missing_token_401() -> None:
+    # unauthorized request without user token
+    status_code, body = await _make_http_get(
+        league_id="some-league-id",
+        user=None,
+        headers=None,
+    )
+
+    assert status_code == 401
+    assert body.get("error") == "UNAUTHORIZED"
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_unauthorized_invalid_token_401() -> None:
+    # unauthorized request with invalid token signature or format
+    headers = {"Authorization": "Bearer esto-no-es-un-token-valido"}
+    status_code, body = await _make_http_get(
+        league_id="some-league-id",
+        user=None,
+        headers=headers,
+    )
+
+    assert status_code == 401
+    assert body.get("error") == "UNAUTHORIZED"
+    assert "Token inválido o expirado" in body.get("message", "")
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_unauthorized_expired_token_401() -> None:
+    # unauthorized request with expired jwt token
+    expired_token = jwt.encode(
+        {
+            "sub": "user-expired",
+            "jti": "some-jti",
+            "exp": datetime.now(UTC) - timedelta(minutes=5),
+        },
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+    headers = {"Authorization": f"Bearer {expired_token}"}
+    status_code, body = await _make_http_get(
+        league_id="some-league-id",
+        user=None,
+        headers=headers,
+    )
+
+    assert status_code == 401
+    assert body.get("error") == "UNAUTHORIZED"
+    assert "Token inválido o expirado" in body.get("message", "")
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_unauthorized_token_missing_sub_claim_401() -> None:
+    # unauthorized request with jwt token missing required sub claim
+    token_no_sub = jwt.encode(
+        {
+            "jti": "some-jti",
+            "exp": datetime.now(UTC) + timedelta(minutes=10),
+        },
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+    headers = {"Authorization": f"Bearer {token_no_sub}"}
+    status_code, body = await _make_http_get(
+        league_id="some-league-id",
+        user=None,
+        headers=headers,
+    )
+
+    assert status_code == 401
+    assert body.get("error") == "UNAUTHORIZED"
+    assert "Token inválido o expirado" in body.get("message", "")
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_unauthorized_user_not_found_401() -> None:
+    # unauthorized request when token user id is not found in database
+    token = create_access_token("user-not-found-id")
+    headers = {"Authorization": f"Bearer {token}"}
+    mock_db = _make_mock_db(user=None)
+
+    status_code, body = await _make_http_get(
+        league_id="some-league-id",
+        user=None,
+        mock_db=mock_db,
+        headers=headers,
+    )
+
+    assert status_code == 401
+    assert body.get("error") == "UNAUTHORIZED"
+    assert "Token inválido o expirado" in body.get("message", "")
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_whitespace_id_bad_request_400() -> None:
+    # whitespace id triggers bad request error with 400
+    user = User(id="user-auth-1", username="jugador1")
+    mock_db = AsyncMock()
+
+    status_code, body = await _make_http_get(
+        league_id="%20",
+        user=user,
+        mock_db=mock_db,
+    )
+
+    assert status_code == 400
+    assert body.get("error") == "BAD_REQUEST"
+    assert "El ID de la liga no puede estar vacío" in body.get("message", "")
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_not_found_404() -> None:
+    # non-existent league id returns 404 not found
+    user = User(id="user-auth-1", username="jugador1")
+    mock_db = _make_mock_db(league=None)
+
+    status_code, body = await _make_http_get(
+        league_id="inexistent-league-id",
+        user=user,
+        mock_db=mock_db,
+    )
+
+    assert status_code == 404
+    assert body.get("error") == "NOT_FOUND"
+    assert "La liga no existe" in body.get("message", "")
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_success_200() -> None:
+    # successful request returns 200 with league configuration and enrolled teams
+    user = User(id="user-auth-1", username="jugador1")
+    league = _make_sample_league()
+    clubs = _make_sample_clubs()
+    mock_db = _make_mock_db(league=league, clubs=clubs)
+
+    status_code, body = await _make_http_get(
+        league_id=league.id,
+        user=user,
+        mock_db=mock_db,
+    )
+
+    assert status_code == 200
+    assert body["id"] == league.id
+    assert body["name"] == league.name
+    assert body["match_duration"] == 180
+    assert body["min_teams"] == 4
+    assert body["max_teams"] == 8
+    assert body["current_teams"] == 2
+    assert body["is_private"] is False
+    assert body["status"] == "pending"
+    assert body["host_club_id"] == league.host_club_id
+    assert isinstance(body["teams"], list)
+    assert len(body["teams"]) == 2
+
+    # verify team detail structure
+    team_1 = body["teams"][0]
+    assert team_1["club_id"] == "club-1"
+    assert team_1["name"] == "Boca"
+    assert team_1["avatar_url"] == "https://example.com/boca.png"
+
+    team_2 = body["teams"][1]
+    assert team_2["club_id"] == "club-2"
+    assert team_2["name"] == "River"
+    assert team_2["avatar_url"] == "https://example.com/river.png"
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_empty_teams_200() -> None:
+    # successful request with no enrolled teams returns current_teams 0 and empty list
+    user = User(id="user-auth-1", username="jugador1")
+    league = _make_sample_league(is_private=True, status=LeagueStatus.FINISHED)
+    mock_db = _make_mock_db(league=league, clubs=[])
+
+    status_code, body = await _make_http_get(
+        league_id=league.id,
+        user=user,
+        mock_db=mock_db,
+    )
+
+    assert status_code == 200
+    assert body["current_teams"] == 0
+    assert body["teams"] == []
+    assert body["is_private"] is True
+    assert body["status"] == "finished"
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_valid_bearer_token_end_to_end_200() -> None:
+    # full authentication pipeline with valid and active jwt token succeeds
+    user = User(id="user-authenticated-ok", username="proplayer")
+    league = _make_sample_league()
+    clubs = _make_sample_clubs()
+    mock_db = _make_mock_db(league=league, clubs=clubs, user=user)
+
+    token = create_access_token(user.id)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    status_code, body = await _make_http_get(
+        league_id=league.id,
+        user=None,
+        mock_db=mock_db,
+        headers=headers,
+    )
+
+    assert status_code == 200
+    assert body["id"] == league.id
+    assert body["name"] == league.name
+    assert body["current_teams"] == 2
+    assert len(body["teams"]) == 2
+
+
+# Documentation and OpenAPI tests
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_swagger_ui_available() -> None:
+    # swagger ui documentation endpoint is accessible
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/docs")
+
+    assert res.status_code == 200
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_route_get_league_detail_openapi_documentation() -> None:
+    # openapi schema defines endpoint, parameters, description and return codes
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/openapi.json")
+
+    assert res.status_code == 200
+    openapi = res.json()
+    paths = openapi.get("paths", {})
+    assert "/leagues/{id}" in paths
+
+    get_spec = paths["/leagues/{id}"].get("get", {})
+    assert get_spec is not None
+
+    # parameters check (path param 'id')
+    params = get_spec.get("parameters", [])
+    id_param = next(
+        (p for p in params if p.get("name") == "id" and p.get("in") == "path"),
+        None,
+    )
+    assert id_param is not None
+    assert id_param.get("required") is True
+
+    # description / summary check
+    assert "summary" in get_spec or "description" in get_spec
+
+    # return status codes check
+    responses = get_spec.get("responses", {})
+    assert "200" in responses
+    assert "400" in responses
+    assert "401" in responses
+    assert "404" in responses
+
+    # response schema check
+    content_200 = responses["200"].get("content", {}).get("application/json", {})
+    schema_ref = content_200.get("schema", {}).get("$ref", "")
+    assert "LeagueDetailResponse" in schema_ref
+
+    # security scheme check
+    security = get_spec.get("security", [])
+    assert any("OAuth2PasswordBearer" in sec for sec in security)

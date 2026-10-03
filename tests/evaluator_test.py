@@ -23,9 +23,9 @@ move(3, -4)
     actions = run_script(code, bot_id="bot-1", match_state=match_state)
 
     assert actions == [
-        {"type": "move", "dx": 1.0, "dy": 2.0},
-        {"type": "shoot", "dx": -1.0, "dy": 0.5, "power": 7, "auto": True},
-        {"type": "move", "dx": 3.0, "dy": -4.0},
+        {"type": "move", "target": [1.0, 2.0]},
+        {"type": "shoot", "target": [-1.0, 0.5], "power": 7, "auto": True},
+        {"type": "move", "target": [3.0, -4.0]},
     ]
 
 
