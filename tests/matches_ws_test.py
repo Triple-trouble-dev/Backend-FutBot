@@ -1,3 +1,4 @@
+import time
 import uuid
 from unittest.mock import AsyncMock, MagicMock
 
@@ -109,6 +110,8 @@ def test_change_behavior_actualiza_script_inmediatamente(client: TestClient):
     with client.websocket_connect(f"/matches/{match_id}/ws/watch") as ws:
         ws.send_json({"action": "change_behavior", "bot_id": "bot1", "new_script": "move(10, 10)"})
 
+        time.sleep(0.05)
+
         orchestrator = active_matches[match_id]["orchestrator"]
         assert orchestrator.bot_scripts["bot1"] == "move(10, 10)"
 
@@ -141,6 +144,8 @@ def test_substitute_player_respeta_pausa_y_limite(client: TestClient):
             }
         )
 
+        time.sleep(0.05)
+
         assert "jugador_1" in orchestrator.state["players"]
         assert "suplente_1" not in orchestrator.state["players"]
 
@@ -167,6 +172,8 @@ def test_substitute_player_respeta_pausa_y_limite(client: TestClient):
                     "in_data": {"pacss": {}, "script": "pass"},
                 }
             )
+            time.sleep(0.05)
+
             controller.on_pause("PAUSA_MANUAL")
             ws.receive_json()
 
