@@ -169,6 +169,27 @@ def _make_list_mock_db_with_club_and_matches(
     return mock_db
 
 
+# Base de datos falsa. friendly_list_service hace 4 consultas en este orden:
+# 1. count, 2. FriendlyInvite, 3. Club (rivales), 4. Match
+def _make_list_db(
+    total_items: int,
+    invites: list[FriendlyInvite],
+    clubs: list[Club],
+    matches: list[Any] | None = None,
+) -> AsyncMock:
+    count_result = MagicMock()
+    count_result.scalar_one.return_value = total_items
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [
+        count_result,
+        _make_result(invites),
+        _make_result(clubs),
+        _make_result(matches or []),
+    ]
+    return mock_db
+
+
 # Funcion para hacer una lista de invitaciones
 # Toma un numero y devuelve una lista con esa cantidad de invitaciones
 # No sirve para resultados, porque match es None
@@ -236,9 +257,41 @@ def _make_clubes(
     return clubs
 
 
+def _make_invite(
+    invite_id: str,
+    sender_id: str,
+    opponent_id: str,
+    status: FriendlyStatus = FriendlyStatus.PENDING,
+    match_id: str | None = None,
+) -> FriendlyInvite:
+    return FriendlyInvite(
+        id=invite_id,
+        sender_id=sender_id,
+        opponent_id=opponent_id,
+        status=status,
+        match_id=match_id,
+    )
+
+
+def _make_club(club_id: str, owner_id: str) -> Club:
+    return Club(
+        id=club_id,
+        owner_id=owner_id,
+        name=f"Club-{club_id}",
+        avatar_url="https://example.com/avatar.png",
+        primary_color="#000000",
+        secondary_color="#FFFFFF",
+        points=0,
+    )
+
+
+def _make_result(rows: list[Any]) -> MagicMock:
+    result = MagicMock()
+    result.scalars.return_value.all.return_value = rows
+    return result
+
+
 # Service layer tests
-
-
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_create_friendly_success() -> None:
@@ -786,10 +839,8 @@ async def test_route_create_friendly_success_201() -> None:
 
 
 # ------------------------------------------------------------------------------
-# /friendlies/users/me test (si modifico en la api modificar la siguiente linea)
+# /friendlies test (si modifico en la api modificar la siguiente linea)
 # No se va a testear matches, puede agregarse en el futuro
-
-FRIENDLIES_LIST_URL = "/friendlies/users/me"
 
 
 @pytest.mark.asyncio
@@ -892,3 +943,30 @@ async def test_list_friendlies_total(
     assert len(response.items) == 5
     assert [item.id for item in response.items] == expected_invites
     assert [item.user_is_sender for item in response.items] == expected_user_is_sender
+
+
+@pytest.mark.asyncio
+async def test_list_friendlies_empty_returns_empty_list() -> None:
+    user = User(id="u-1", username="yo")
+    db = _make_list_db(total_items=0, invites=[], clubs=[])
+
+    response = await friendly_list_service(
+        db=db, status=None, page=None, pageSize=10, user=user, direction=None
+    )
+
+    assert response.items == []
+    assert response.total_pages == 0
+
+
+@pytest.mark.asyncio
+async def test_list_friendlies_page_size_none_defaults_to_10() -> None:
+    # 25 amistosos en total, 3 paginas
+    user = User(id="u-1", username="yo")
+    invite = _make_invite("i1", sender_id="u-1", opponent_id="u-2")
+    db = _make_list_db(total_items=25, invites=[invite], clubs=[_make_club("c2", "u-2")])
+
+    response = await friendly_list_service(
+        db=db, status=None, page=1, pageSize=None, user=user, direction=None
+    )
+
+    assert response.total_pages == 3
