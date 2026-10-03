@@ -6,7 +6,7 @@ from futbot_server.models.enums import RequestStatus
 
 
 # --------------------------------
-# GET friends
+# GET friends---------------------
 # --------------------------------
 class ClubItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -32,6 +32,7 @@ class FriendSearchResponse(BaseModel):
 
 
 class FriendRequestResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     sender_id: str
     receiver_id: str
     # RequestStatus.PENDING should not be allowed here,
@@ -39,10 +40,22 @@ class FriendRequestResponse(BaseModel):
     status: RequestStatus
 
 
-# PATCH friends/requests/{id}
+# --------------------------------
+# PATCH friends/requests/{id}-----
+# --------------------------------
 class FriendRequestDecision(BaseModel):
     status: Literal[RequestStatus.ACCEPTED, RequestStatus.REJECTED] = Field(
         ...,
         description="decision status for friend request",
         examples=["accepted", "rejected"],
     )
+
+
+# --------------------------------
+# POST friends/request------------
+# --------------------------------
+class SendInvitationRequest(BaseModel):
+    user_id: str
+
+
+# reciclamos class FriendRequestResponse

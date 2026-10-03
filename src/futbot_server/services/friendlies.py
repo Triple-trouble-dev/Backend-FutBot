@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
+    ForbiddenError,
     NotFoundError,
     ValidationError,
 )
@@ -12,7 +13,13 @@ from futbot_server.models.enums import FriendlyStatus, LineupRole
 from futbot_server.models.player import Player
 from futbot_server.models.social import FriendlyInvite
 from futbot_server.models.user import User
-from futbot_server.schemas.friendlies import FriendlyCreateRequest, FriendlyCreateResponse
+from futbot_server.schemas.friendlies import (
+    FriendlyCreateRequest,
+    FriendlyCreateResponse,
+    LineupInput,
+    ResolveFriendlyRequest,
+    ResolveFriendlyResponse,
+)
 
 
 async def create_friendly_service(
@@ -129,3 +136,89 @@ async def create_friendly_service(
         sender_lineup_id=invite.sender_lineup_id,
         created_at=invite.created_at,
     )
+
+
+# ------------------------------------------
+# Aceptar-rechazar amistoso ----------------
+# ------------------------------------------
+async def get_friendly_invite(db: AsyncSession, invite_id: str, user: User) -> FriendlyInvite:
+    invite = await db.get(FriendlyInvite, invite_id)
+
+    if invite is None:
+        raise NotFoundError("El amistoso no existe")
+
+    if invite.opponent_id != user.id:
+        raise ForbiddenError("El usuario no es el oponente del amistoso")
+
+    if invite.status != FriendlyStatus.PENDING:
+        raise ConflictError("El amistoso ya fue resuelto")
+
+    return invite
+
+
+async def get_club(db: AsyncSession, user_id: str) -> Club:
+    club_query = select(Club).where(Club.owner_id == user_id)
+    club = (await db.execute(club_query)).scalar_one_or_none()
+
+    if club is None:
+        raise NotFoundError("El usuario no tiene club")
+
+    return club
+
+
+async def validate_lineup(db: AsyncSession, lineup: LineupInput, club: Club) -> None:
+    if not lineup.starters:
+        raise ValidationError("La alineación necesita al menos un titular")
+
+    all_ids_players = [s.id for s in lineup.starters] + lineup.substitutes
+
+    # con set los duplicados desaparecen
+    # no deberia pasar pero por si las moscas
+    if len(all_ids_players) != len(set(all_ids_players)):
+        raise ValidationError("Hay jugadores repetidos en la alineación")
+
+    result = await db.execute(
+        select(Player).where(Player.id.in_(all_ids_players), Player.is_active)
+    )
+    players = result.scalars().all()
+
+    if len(players) != len(all_ids_players):
+        raise ValidationError("Algunos jugadores de la alineación no existen")
+
+    for player in players:
+        if player.club_id != club.id:
+            raise ValidationError("Todos los jugadores deben ser de tu club")
+        if player.behavior_id is None:
+            raise ValidationError("Todos los jugadores deben tener un comportamiento asignado")
+
+
+# ------
+async def resolve_friendly(
+    db: AsyncSession,
+    invite_id: str,
+    data: ResolveFriendlyRequest,
+    current_user: User,
+) -> ResolveFriendlyResponse:
+    invite = await get_friendly_invite(db, invite_id, current_user)
+
+    if data.status == "accepted":
+        if data.lineup is None:
+            raise ValidationError("Se requiere lineup cuando se acepta el amistoso")
+
+        club = await get_club(db, current_user.id)
+        await validate_lineup(db, data.lineup, club)
+
+        invite.status = FriendlyStatus.ACCEPTED
+    else:
+        invite.status = FriendlyStatus.REJECTED
+
+    await db.commit()
+    await db.refresh(invite)
+    friendly_response = ResolveFriendlyResponse(
+        id=invite.id,
+        status=invite.status,
+        sender_id=invite.sender_id,
+        opponent_id=invite.opponent_id,
+    )
+
+    return friendly_response
