@@ -150,6 +150,21 @@ async def test_list_inbox_returns_sender_recipient_and_type() -> None:
 
 
 # Reviso que el orden sea correcto
+@pytest.mark.asyncio
+async def test_list_inbox_order() -> None:
+    user = User(id="i1", username="yo")
+    invites = [
+        _make_invite("i1", "u1", "u2", time=datetime(2026, 1, 1, 12, 30, tzinfo=UTC)),
+        _make_invite("i2", "u3", "u1", time=datetime(2026, 1, 3, 18, 45, tzinfo=UTC)),
+    ]
+    requests = [
+        _make_friend_request("r1", "u4", "u1", time=datetime(2026, 1, 2, 9, 0, tzinfo=UTC)),
+        _make_friend_request("r2", "u1", "u5", time=datetime(2026, 1, 1, 12, 0, tzinfo=UTC)),
+    ]
+    db = _make_inbox_mock_db(
+        invites=invites, request=requests, users=_make_users("u1", "u2", "u3", "u4", "u5")
+    )
 
+    response = await list_inbox_service(db=db, user=user)
 
-# Con filtro status
+    assert [item.id for item in response.items] == ["i2", "r1", "i1", "r2"]
