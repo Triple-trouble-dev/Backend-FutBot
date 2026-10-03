@@ -3,6 +3,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
+from futbot_server.schemas.match import MatchCreatePayload
 from futbot_server.services.sandbox.livematch import MatchController
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
@@ -14,7 +15,7 @@ router = APIRouter(prefix="/matches", tags=["Partidos"])
 
 
 @router.post("/{match_id}/create")
-async def create_match(match_id: str, scripts: dict[str, str], duracion: int) -> dict[str, str]:
+async def create_match(match_id: str, payload: MatchCreatePayload) -> dict[str, str]:
     if match_id in active_matches:
         raise HTTPException(status_code=400, detail="Match already exists")
 
@@ -23,10 +24,10 @@ async def create_match(match_id: str, scripts: dict[str, str], duracion: int) ->
         "score": {"home": 0, "away": 0},
         "ball": {"position": [500.0, 300.0], "velocity": [0.0, 0.0]},
         "goals": {"home": [0.0, 300.0], "away": [1000.0, 300.0]},
-        "players": {},
+        "players": payload.players,
     }
 
-    orchestrator = MatchOrchestrator(state, scripts, tps=30, duracion=duracion)
+    orchestrator = MatchOrchestrator(state, payload.scripts, tps=30, duracion=payload.duracion)
     controller = MatchController(orchestrator)
 
     active_matches[match_id] = {"orchestrator": orchestrator, "controller": controller}

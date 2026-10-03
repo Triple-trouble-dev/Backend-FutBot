@@ -32,8 +32,8 @@ def test_usuario_mirando_multiples_partidos_sin_crosstalk(client: TestClient):
     """CASO BORDE: Un usuario conectado a 2 partidos distintos no debe recibir datos cruzados."""
 
     # 1. Creamos dos partidos distintos
-    client.post("/matches/partido-A/create?duracion=10", json={})
-    client.post("/matches/partido-B/create?duracion=10", json={})
+    client.post("/matches/partido-A/create", json={"duracion": 10, "players": {}, "scripts": {}})
+    client.post("/matches/partido-B/create", json={"duracion": 10, "players": {}, "scripts": {}})
 
     # 2. Nos conectamos a ambos simultáneamente
     with client.websocket_connect("/matches/partido-A/ws/watch") as ws_A:
@@ -59,7 +59,10 @@ def test_usuario_mirando_multiples_partidos_sin_crosstalk(client: TestClient):
 
 def test_change_behavior_actualiza_script_inmediatamente(client: TestClient):
     """Verifica que cambiar el IA script impacta en el orquestador."""
-    client.post("/matches/test-match/create?duracion=10", json={"bot1": "pass"})
+    client.post(
+        "/matches/test-match/create",
+        json={"duracion": 10, "players": {}, "scripts": {"bot1": "pass"}},
+    )
 
     with client.websocket_connect("/matches/test-match/ws/watch") as ws:
         # Enviamos el comando de cambio
@@ -73,7 +76,10 @@ def test_change_behavior_actualiza_script_inmediatamente(client: TestClient):
 def test_substitute_player_respeta_pausa_y_limite(client: TestClient):
     """Verifica que los cambios se encolan, se aplican en pausa y hay límite de 3."""
     # Pre-cargamos un estado con jugadores
-    client.post("/matches/test-subs/create?duracion=10", json={"jugador_1": "pass"})
+    client.post(
+        "/matches/test-subs/create",
+        json={"duracion": 10, "players": {}, "scripts": {"jugador_1": "pass"}},
+    )
 
     orchestrator = active_matches["test-subs"]["orchestrator"]
     orchestrator.state["players"] = {
