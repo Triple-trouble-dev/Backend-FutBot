@@ -291,6 +291,38 @@ def _make_result(rows: list[Any]) -> MagicMock:
     return result
 
 
+# Mockear la app para poder hacerle peticiones http
+async def _make_http_get(
+    params: dict[str, Any] | None = None,
+    user: User | None = None,
+    mock_db: AsyncMock | None = None,
+) -> tuple[int, dict[str, Any]]:
+    if user is not None:
+        # mockear autenticacion del usuario sin token (reemplaza get_current_user)
+        def _override_user() -> User:
+            return user
+
+        app.dependency_overrides[get_current_user] = _override_user
+    else:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    if mock_db is not None:
+        # mockear la base de datos
+        async def _override_db() -> AsyncGenerator[AsyncMock, None]:
+            yield mock_db
+
+        app.dependency_overrides[get_db_session] = _override_db
+    else:
+        app.dependency_overrides.pop(get_db_session, None)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/friendlies", params=params)
+            return response.status_code, response.json()
+    finally:
+        app.dependency_overrides.clear()
+
+
 # Service layer tests
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
@@ -970,3 +1002,70 @@ async def test_list_friendlies_page_size_none_defaults_to_10() -> None:
     )
 
     assert response.total_pages == 3
+
+
+# Cubre la ruta GET, el filtro por status y los dos filtros de direction
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direction", ["sent", "received"])
+async def test_route_list_friendlies_with_filters_200(direction: str) -> None:
+    user = User(id="u-1", username="yo")
+
+    # Base de datos sin items
+    mock_db = _make_list_db(total_items=0, invites=[], clubs=[])
+
+    status_code, body = await _make_http_get(
+        params={"status": "pending", "direction": direction}, user=user, mock_db=mock_db
+    )
+
+    print(status_code, body)
+
+    assert status_code == 200
+    assert body["items"] == []
+    assert body["totalPages"] == 0
+
+
+# Cubre los partidos terminados: el rival de local (i1) y el rival de visitante (i2)
+@pytest.mark.asyncio
+async def test_list_friendlies_finished_matches_show_result() -> None:
+    user = User(id="u-1", username="yo")
+    invite1 = _make_invite(
+        "i1", sender_id="u-1", opponent_id="u-2", status=FriendlyStatus.FINISHED, match_id="m1"
+    )
+    invite2 = _make_invite(
+        "i2", sender_id="u-3", opponent_id="u-1", status=FriendlyStatus.FINISHED, match_id="m2"
+    )
+
+    match1 = MagicMock(id="m1", home_club_id="c2", home_score=3, away_score=1)
+    match2 = MagicMock(id="m2", home_club_id="c-yo", home_score=2, away_score=0)
+    db = _make_list_db(
+        total_items=2,
+        invites=[invite1, invite2],
+        clubs=[_make_club("c2", "u-2"), _make_club("c3", "u-3")],
+        matches=[match1, match2],
+    )
+
+    response = await friendly_list_service(
+        db=db, status=None, page=None, pageSize=10, user=user, direction=None
+    )
+
+    first = response.items[0].result
+    second = response.items[1].result
+    assert first is not None
+    assert second is not None
+    assert (first.user_score, first.opponent_score) == (1, 3)
+    assert (second.user_score, second.opponent_score) == (2, 0)
+
+
+# Cubre el error cuando el rival no tiene club
+@pytest.mark.asyncio
+async def test_list_friendlies_rival_club_not_found() -> None:
+    user = User(id="u-1", username="yo")
+    invite = _make_invite("i1", sender_id="u-1", opponent_id="u-2")
+    db = _make_list_db(total_items=1, invites=[invite], clubs=[])
+
+    with pytest.raises(NotFoundError) as exc_info:
+        await friendly_list_service(
+            db=db, status=None, page=None, pageSize=10, user=user, direction=None
+        )
+
+    assert "El club del oponente no existe" in str(exc_info.value)
