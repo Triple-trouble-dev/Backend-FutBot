@@ -2,6 +2,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from futbot_server.models.enums import MatchType
+
 # Ejemplo de la clase como json
 """
 {
@@ -36,6 +38,7 @@ from pydantic import BaseModel
     "bot_home_1": "bx, by = get_ball_position()\nmove(bx, by)",
     "bot_away_1": "gx, gy = get_goal_position(False)\nshoot(gx, gy, 100, False)"
   }
+  ...
 }
 """
 
@@ -43,4 +46,11 @@ from pydantic import BaseModel
 class MatchCreatePayload(BaseModel):
     players: dict[str, dict[str, Any]]
     scripts: dict[str, str]
-    duracion: int
+    duration: int
+    type: MatchType
+    league_id: str | None
+    round: int | None
+    home_club_id: str
+    away_club_id: str
+    home_lineup_id: str
+    away_lineup_id: str

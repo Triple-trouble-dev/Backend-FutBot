@@ -19,7 +19,7 @@ from futbot_server.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from futbot_server.models.enums import LeagueStatus, MatchStatus, MatchType
 
 if TYPE_CHECKING:
-    from futbot_server.models.club import Lineup
+    from futbot_server.models.club import Club, Lineup
 
 
 #   Tabla Ligas
@@ -137,9 +137,11 @@ class Match(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         ForeignKey("lineups.id", ondelete="RESTRICT"),
         nullable=False,
     )
-    home_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    away_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    home_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    away_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     league: Mapped["League | None"] = relationship("League", back_populates="matches")
     home_lineup: Mapped["Lineup"] = relationship("Lineup", foreign_keys=[home_lineup_id])
     away_lineup: Mapped["Lineup"] = relationship("Lineup", foreign_keys=[away_lineup_id])
+    home_club: Mapped["Club"] = relationship("Club", foreign_keys=[home_club_id])
+    away_club: Mapped["Club"] = relationship("Club", foreign_keys=[away_club_id])

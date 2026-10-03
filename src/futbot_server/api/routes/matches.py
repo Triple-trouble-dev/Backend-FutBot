@@ -2,7 +2,11 @@ import asyncio
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from sqlalchemy import select
 
+from futbot_server.core.database import DbSessionDep
+from futbot_server.models.competition import Match
+from futbot_server.models.enums import MatchStatus
 from futbot_server.schemas.match import MatchCreatePayload
 from futbot_server.services.sandbox.livematch import MatchController
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
@@ -14,10 +18,29 @@ active_matches: dict[str, dict[str, Any]] = {}
 router = APIRouter(prefix="/matches", tags=["Partidos"])
 
 
-@router.post("/{match_id}/create")
-async def create_match(match_id: str, payload: MatchCreatePayload) -> dict[str, str]:
-    if match_id in active_matches:
-        raise HTTPException(status_code=400, detail="Match already exists")
+@router.post("/create", status_code=201)
+async def create_match(payload: MatchCreatePayload, db: DbSessionDep) -> dict[str, str]:
+
+    new_match = Match(
+        league_id=payload.league_id,
+        type=payload.type,
+        status="scheduled",
+        round=payload.round,
+        duration=payload.duration,
+        match_time=0.0,
+        home_club_id=payload.home_club_id,
+        away_club_id=payload.away_club_id,
+        home_lineup_id=payload.home_lineup_id,
+        away_lineup_id=payload.away_lineup_id,
+        home_score=None,
+        away_score=None,
+    )
+
+    db.add(new_match)
+    await db.commit()
+    await db.refresh(new_match)
+
+    match_id_str = str(new_match.id)
 
     state: dict[str, Any] = {
         "match_time": 0.0,
@@ -27,12 +50,12 @@ async def create_match(match_id: str, payload: MatchCreatePayload) -> dict[str, 
         "players": payload.players,
     }
 
-    orchestrator = MatchOrchestrator(state, payload.scripts, tps=30, duracion=payload.duracion)
+    orchestrator = MatchOrchestrator(state, payload.scripts, tps=30, duracion=payload.duration)
     controller = MatchController(orchestrator)
 
-    active_matches[match_id] = {"orchestrator": orchestrator, "controller": controller}
+    active_matches[match_id_str] = {"orchestrator": orchestrator, "controller": controller}
 
-    return {"message": f"Match {match_id} created and ready for connections"}
+    return {"id": match_id_str, "message": "Match created and ready for connections"}
 
 
 @router.websocket("/{match_id}/ws/watch")
@@ -65,12 +88,21 @@ async def match_stream(websocket: WebSocket, match_id: str) -> None:
 
 # Endpoint para disparar el inicio del partido
 @router.post("/{match_id}/start")
-async def start_match(match_id: str) -> dict[str, str]:
+async def start_match(match_id: str, db: DbSessionDep) -> dict[str, str]:
     if match_id not in active_matches:
         raise HTTPException(status_code=404, detail="Match not found")
 
     orchestrator = active_matches[match_id]["orchestrator"]
     controller = active_matches[match_id]["controller"]
+
+    db_match = await db.scalar(select(Match).where(Match.id == match_id))
+    if not db_match:
+        raise HTTPException(status_code=404, detail="Match not found in database")
+
+    db_match.status = MatchStatus.IN_PROGRESS
+    db_match.home_score = 0
+    db_match.away_score = 0
+    await db.commit()
 
     # Tarea de fondo que corre el partido
     async def run_match_task() -> None:
@@ -78,6 +110,14 @@ async def start_match(match_id: str) -> dict[str, str]:
 
         # Cuando el while loop de run() termina, enviamos el evento final
         await controller.ws_manager.broadcast({"event": "match_end"})
+
+        final_match = await db.scalar(select(Match).where(Match.id == match_id))
+        if final_match:
+            final_match.status = MatchStatus.FINISHED
+            final_match.home_score = orchestrator.state["score"]["home"]
+            final_match.away_score = orchestrator.state["score"]["away"]
+            final_match.match_time = orchestrator.state["match_time"]
+            await db.commit()
 
         del active_matches[match_id]
 
