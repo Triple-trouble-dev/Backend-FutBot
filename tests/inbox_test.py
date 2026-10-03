@@ -1,10 +1,15 @@
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
+from futbot_server.core.database import get_db_session
+from futbot_server.core.dependecies import get_current_user
 from futbot_server.core.exceptions import BadRequestError
+from futbot_server.main import app
 from futbot_server.models import FriendlyInvite, FriendRequest, User
 from futbot_server.models.enums import FriendlyStatus, RequestStatus
 from futbot_server.schemas.inbox import InboxItemType
@@ -72,6 +77,38 @@ def _make_inbox_mock_db(
         _make_result(users or []),
     ]
     return mock_db
+
+
+# Hace un GET /inbox reemplazando el usuario y la base de datos por falsos
+async def _make_http_get(
+    params: dict[str, Any] | None = None,
+    user: User | None = None,
+    mock_db: AsyncMock | None = None,
+) -> tuple[int, dict[str, Any]]:
+    if user is not None:
+
+        def _override_user() -> User:
+            return user
+
+        app.dependency_overrides[get_current_user] = _override_user
+    else:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    if mock_db is not None:
+
+        async def _override_db() -> AsyncGenerator[AsyncMock, None]:
+            yield mock_db
+
+        app.dependency_overrides[get_db_session] = _override_db
+    else:
+        app.dependency_overrides.pop(get_db_session, None)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/inbox", params=params)
+            return response.status_code, response.json()
+    finally:
+        app.dependency_overrides.clear()
 
 
 # TESTS
@@ -168,3 +205,46 @@ async def test_list_inbox_order() -> None:
     response = await list_inbox_service(db=db, user=user)
 
     assert [item.id for item in response.items] == ["i2", "r1", "i1", "r2"]
+
+
+# Los amistosos finalizados tambien se devuelven
+@pytest.mark.asyncio
+async def test_list_inbox_includes_finished_invites() -> None:
+    user = User(id="u1", username="yo")
+    invite = _make_invite(
+        "1",
+        sender_id="u1",
+        opponent_id="u2",
+        time=datetime(2026, 1, 1, 12, 0, tzinfo=UTC),
+        status=FriendlyStatus.FINISHED,
+    )
+    db = _make_inbox_mock_db(invites=[invite], users=_make_users("u1", "u2"))
+
+    response = await list_inbox_service(db=db, user=user)
+
+    assert response.items[0].status == FriendlyStatus.FINISHED
+
+
+# Cubre la ruta, el filtro por status y la paginacion
+@pytest.mark.asyncio
+async def test_route_list_inbox_with_status_and_page_200() -> None:
+    user = User(id="u1", username="yo")
+    invite = _make_invite(
+        "1", sender_id="u1", opponent_id="u2", time=datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    )
+    request = _make_friend_request(
+        "2", sender_id="u3", receiver_id="u1", time=datetime(2026, 1, 1, 12, 5, tzinfo=UTC)
+    )
+    mock_db = _make_inbox_mock_db(
+        invites=[invite],
+        request=[request],
+        users=_make_users("u1", "u2", "u3"),
+    )
+
+    status_code, body = await _make_http_get(
+        params={"status": "pending", "page": 1, "pageSize": 1}, user=user, mock_db=mock_db
+    )
+
+    assert status_code == 200
+    # hay 2 notificaciones pero pageSize=1: solo viene la mas reciente
+    assert [item["id"] for item in body["items"]] == ["2"]

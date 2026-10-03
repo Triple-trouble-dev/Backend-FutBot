@@ -5,7 +5,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from futbot_server.core.exceptions import BadRequestError
-from futbot_server.models import FriendlyInvite, FriendlyStatus, FriendRequest, RequestStatus, User
+from futbot_server.models import FriendlyInvite, FriendRequest, RequestStatus, User
 from futbot_server.schemas.inbox import InboxItem, InboxItemType, PaginatedInboxResponse, SimpleUser
 
 
@@ -33,9 +33,6 @@ async def list_inbox_service(
 
     # Lista filter para traerme las invitaciones que me pertenecen
     filters = [or_(FriendlyInvite.sender_id == user.id, FriendlyInvite.opponent_id == user.id)]
-
-    # Elimino los terminados
-    filters.append(FriendlyInvite.status != FriendlyStatus.FINISHED)
 
     # Si status no es None, clasificar por status
     if status is not None:
