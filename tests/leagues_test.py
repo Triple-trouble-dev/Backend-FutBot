@@ -25,13 +25,19 @@ from futbot_server.models.club import Club
 from futbot_server.models.competition import League, LeagueMembership
 from futbot_server.models.enums import LeagueStatus
 from futbot_server.models.user import User
+from futbot_server.schemas.friendlies import LineupInput, LineupStarterInput
 from futbot_server.schemas.league import (
+    CreateLeagueRequest,
     LeagueDetailResponse,
-    LineupInput,
-    LineupStarterInput,
+    LeagueResponse,
     TeamDetailResponse,
 )
-from futbot_server.services.league import get_league_detail, join_league_service
+from futbot_server.services.league import (
+    check_league_name,
+    create_league,
+    get_league_detail,
+    join_league_service,
+)
 
 # Helpers
 
@@ -774,6 +780,33 @@ async def test_join_league_conflict_409(
     db.commit.assert_not_awaited()
 
 
+# -----------------------------------
+# Crear liga ------------------------
+# -----------------------------------
+@pytest.mark.asyncio
+async def check_league_name_is_unique():
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = None
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    await check_league_name(mock_db, "Liga futbot")
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def check_league_name_no_unique():
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = MagicMock()
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    with pytest.raises(ConflictError):
+        await check_league_name(mock_db, "Liga futbot")
+
+
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
@@ -824,3 +857,187 @@ async def test_join_league_success(mock_verify: MagicMock) -> None:
     assert membership.league_id == league.id
     assert membership.club_id == "club-1"
     db.commit.assert_awaited_once()
+
+
+async def create_league_success():
+    club = MagicMock(id="club-1")
+    user = MagicMock(id="user-1", club=club)
+
+    player_1 = MagicMock(id="p1", behavior_id="b1")
+    player_2 = MagicMock(id="p2", behavior_id="b2")
+
+    mock_name_check = MagicMock()
+    mock_name_check.scalar_one_or_none.return_value = None
+
+    mock_players_result = MagicMock()
+    mock_players_result.scalars.return_value.all.return_value = [player_1, player_2]
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [mock_name_check, mock_players_result]
+
+    data = CreateLeagueRequest(
+        name="Liga futbot",
+        max_teams=8,
+        min_teams=4,
+        match_duration=180,
+        is_private=False,
+        password=None,
+        lineup=LineupInput(
+            formation="1-1-1",
+            starters=[LineupStarterInput(id="p1", order=1)],
+            substitutes=["p2"],
+        ),
+    )
+
+    result = await create_league(mock_db, data, user)
+
+    assert isinstance(result, LeagueResponse)
+    mock_db.commit.assert_called_once()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def create_league_without_club():
+    user = MagicMock(id="user-1", club=None)
+
+    data = CreateLeagueRequest(
+        name="Liga futbot",
+        max_teams=8,
+        min_teams=4,
+        match_duration=180,
+        is_private=False,
+        password=None,
+        lineup=LineupInput(
+            formation="1-1-1",
+            starters=[LineupStarterInput(id="p1", order=1)],
+            substitutes=["p2"],
+        ),
+    )
+
+    with pytest.raises(NotFoundError):
+        await create_league(AsyncMock(), data, user)
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def create_league_name_already_taken():
+    club = MagicMock(id="club-1")
+    user = MagicMock(id="user-1", club=club)
+
+    mock_name_check = MagicMock()
+    mock_name_check.scalar_one_or_none.return_value = MagicMock()
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_name_check
+
+    data = CreateLeagueRequest(
+        name="Liga futbot",
+        max_teams=8,
+        min_teams=4,
+        match_duration=180,
+        is_private=False,
+        password=None,
+        lineup=LineupInput(
+            formation="1-1-1",
+            starters=[LineupStarterInput(id="p1", order=1)],
+            substitutes=["p2"],
+        ),
+    )
+
+    with pytest.raises(ConflictError):
+        await create_league(mock_db, data, user)
+
+    mock_db.commit.assert_not_called()
+    mock_db.add.assert_not_called()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def create_league_player_without_behavior():
+    club = MagicMock(id="club-1")
+    user = MagicMock(id="user-1", club=club)
+
+    player_without_behavior = MagicMock(id="p1", behavior_id=None)
+
+    mock_name_check = MagicMock()
+    mock_name_check.scalar_one_or_none.return_value = None
+
+    mock_players_result = MagicMock()
+    mock_players_result.scalars.return_value.all.return_value = [player_without_behavior]
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [mock_name_check, mock_players_result]
+
+    data = CreateLeagueRequest(
+        name="Liga futbot",
+        max_teams=8,
+        min_teams=4,
+        match_duration=180,
+        is_private=False,
+        password=None,
+        lineup=LineupInput(
+            formation="1-1-1",
+            starters=[LineupStarterInput(id="p1", order=1)],
+            substitutes=[],
+        ),
+    )
+
+    with pytest.raises(ValidationError):
+        await create_league(mock_db, data, user)
+
+    mock_db.commit.assert_not_called()
+
+
+# ---------------------------------------------------------------------------------
+def create_league_max_lower_than_min():
+    with pytest.raises(ValidationError):
+        CreateLeagueRequest(
+            name="Liga futbot",
+            max_teams=2,
+            min_teams=4,
+            match_duration=180,
+            is_private=False,
+            password=None,
+            lineup=LineupInput(
+                formation="1-1-1",
+                starters=[LineupStarterInput(id="p1", order=1)],
+                substitutes=["p2"],
+            ),
+        )
+
+
+# ---------------------------------------------------------------------------------
+def create_league_requires_password_if_private():
+    with pytest.raises(ValidationError):
+        CreateLeagueRequest(
+            name="Liga futbot",
+            max_teams=8,
+            min_teams=4,
+            match_duration=180,
+            is_private=True,
+            password=None,
+            lineup=LineupInput(
+                formation="1-1-1",
+                starters=[LineupStarterInput(id="p1", order=1)],
+                substitutes=["p2"],
+            ),
+        )
+
+
+# ---------------------------------------------------------------------------------
+def create_league_private_with_password():
+    data = CreateLeagueRequest(
+        name="Liga futbot",
+        max_teams=8,
+        min_teams=4,
+        match_duration=180,
+        is_private=True,
+        password="futbot123",
+        lineup=LineupInput(
+            formation="1-1-1",
+            starters=[LineupStarterInput(id="p1", order=1)],
+            substitutes=["p2"],
+        ),
+    )
+    assert data.is_private is True
+    assert data.password == "secreto123"

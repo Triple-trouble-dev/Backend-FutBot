@@ -8,17 +8,21 @@ from futbot_server.core.exceptions import (
     UnauthorizedError,
     ValidationError,
 )
-from futbot_server.core.security import verify_password
-from futbot_server.models import LeagueStatus, LineupRole
+from futbot_server.core.security import hash_password, verify_password
 from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.competition import League, LeagueMembership
+from futbot_server.models.enums import LeagueStatus, LineupRole
 from futbot_server.models.player import Player
 from futbot_server.models.user import User
+from futbot_server.schemas.friendlies import LineupInput
 from futbot_server.schemas.league import (
+    CreateLeagueRequest,
     LeagueDetailResponse,
-    LineupInput,
+    LeagueResponse,
     TeamDetailResponse,
 )
+from futbot_server.services.behaviors import get_club_from_user
+from futbot_server.services.friendlies import validate_lineup
 
 
 async def get_league_detail(
@@ -160,7 +164,6 @@ async def join_league_service(
                 order=starter.order,
             )
         )
-
     for order, sub_id in enumerate(lineup.substitutes, start=1):
         db.add(
             LineupPlayer(
@@ -182,22 +185,69 @@ async def join_league_service(
     await db.commit()
 
 
-# POST /leagues/{id}/join
-#
-# Descripción:
-# Une al usuario a una liga.
-# Los jugadores deben tener un comportamiento asignado.
-#
-# Input:
-# {
-#     "password": "str (opt)",
-#     "lineup": {...}
-# }
-#
-# Output:
-# 200 - OK
-# 400 - Bad Request
-# 401 - No autorizado / Contraseña incorrecta
-# 404 - No encontrado
-# 409 - Liga llena o ya empezó
-# 422 - Lineup inválida o jugadores sin comportamiento
+# -----------------------------------------
+async def check_league_name(db: AsyncSession, name: str) -> None:
+    result = await db.execute(select(League).where(League.name == name))
+    if result.scalar_one_or_none() is not None:
+        raise ConflictError("El nombre de la liga ya está en uso")
+
+
+async def create_league(
+    db: AsyncSession,
+    data: CreateLeagueRequest,
+    current_user: User,
+) -> LeagueResponse:
+    club = await get_club_from_user(db, current_user)
+
+    await check_league_name(db, data.name)
+
+    await validate_lineup(db, data.lineup, club)
+
+    new_lineup = Lineup(positions=data.lineup.formation)
+    db.add(new_lineup)
+    await db.flush()
+
+    for starter in data.lineup.starters:
+        db.add(
+            LineupPlayer(
+                lineup_id=new_lineup.id,
+                player_id=starter.id,
+                role=LineupRole.STARTER,
+                order=starter.order,
+            )
+        )
+
+    for i, sub_id in enumerate(data.lineup.substitutes, start=1):
+        db.add(
+            LineupPlayer(
+                lineup_id=new_lineup.id,
+                player_id=sub_id,
+                role=LineupRole.SUBSTITUTE,
+                order=i,
+            )
+        )
+
+    new_league = League(
+        name=data.name,
+        host_club_id=club.id,
+        min_teams=data.min_teams,
+        max_teams=data.max_teams,
+        match_duration=data.match_duration,
+        is_private=data.is_private,
+        password_hash=hash_password(data.password) if data.password else None,
+    )
+    db.add(new_league)
+    await db.flush()
+
+    db.add(
+        LeagueMembership(
+            league_id=new_league.id,
+            club_id=club.id,
+            lineup_id=new_lineup.id,
+        )
+    )
+
+    await db.commit()
+
+    await db.refresh(new_league)
+    return LeagueResponse.model_validate(new_league)
