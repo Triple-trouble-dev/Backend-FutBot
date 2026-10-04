@@ -7,7 +7,8 @@ from sqlalchemy import select
 from futbot_server.core.database import DbSessionDep
 from futbot_server.models.competition import Match
 from futbot_server.models.enums import MatchStatus
-from futbot_server.schemas.match import MatchCreatePayload
+from futbot_server.schemas.match import MatchCreatePayload, MatchGetPayload
+from futbot_server.services.match import get_match_service
 from futbot_server.services.sandbox.livematch import MatchController
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
@@ -123,3 +124,9 @@ async def start_match(match_id: str, db: DbSessionDep) -> dict[str, str]:
 
     asyncio.create_task(run_match_task())
     return {"status": "Match started"}
+
+
+@router.get("/{match_id}", response_model=MatchGetPayload, status_code=200)
+async def get_match_endpoint(match_id: str, db: DbSessionDep) -> MatchGetPayload:
+    match = await get_match_service(db, match_id)
+    return match
