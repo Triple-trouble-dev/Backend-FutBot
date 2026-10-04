@@ -17,7 +17,6 @@ async def search_users(
     query = select(User).where(*filter_users).order_by(User.username, User.id)
 
     number_users = await db.scalar(select(func.count()).select_from(User).where(*filter_users))
-
     if number_users is None:
         number_users = 0
 
@@ -27,7 +26,8 @@ async def search_users(
     users = result.all()
 
     return UserSearchResponse(
-        items=[UserSearchItem.model_validate(user) for user in users], total_pages=calc.total_pages
+        items=[UserSearchItem.model_validate(user) for user in users],
+        total_pages=calc.total_pages,
     )
 
 
