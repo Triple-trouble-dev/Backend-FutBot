@@ -88,7 +88,7 @@ class HomeHelper(BaseModel):
     name: str
     avatar_url: str
     score: int | None
-    lineup: LineUpInMatch
+    lineup: LineUpInMatch | None
 
 
 class AwayHelper(BaseModel):
@@ -96,7 +96,7 @@ class AwayHelper(BaseModel):
     name: str
     avatar_url: str
     score: int | None
-    lineup: LineUpInMatch
+    lineup: LineUpInMatch | None
 
 
 class MatchGetPayload(BaseModel):
