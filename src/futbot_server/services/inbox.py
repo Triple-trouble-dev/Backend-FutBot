@@ -1,9 +1,9 @@
-import math
 from datetime import datetime
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from futbot_server.core.dependecies import calculate_pagination
 from futbot_server.core.exceptions import BadRequestError
 from futbot_server.models import FriendlyInvite, FriendRequest, RequestStatus, User
 from futbot_server.schemas.inbox import InboxItem, InboxItemType, PaginatedInboxResponse, SimpleUser
@@ -30,15 +30,11 @@ async def list_inbox_service(
         raise BadRequestError(message="pageSize debe ser mayor o igual a 1")
 
     # ME TRAIGO LOS PARTIDOS AMISTOSOS PRIMERO
-
-    # Lista filter para traerme las invitaciones que me pertenecen
     filters = [or_(FriendlyInvite.sender_id == user.id, FriendlyInvite.opponent_id == user.id)]
 
-    # Si status no es None, clasificar por status
     if status is not None:
         filters.append(FriendlyInvite.status == status)
 
-    # Consulta a la base de datos
     stmt1 = (
         select(FriendlyInvite)
         .where(*filters)
@@ -47,15 +43,11 @@ async def list_inbox_service(
     matchs = (await db.execute(stmt1)).scalars().all()
 
     # ME TRAIGO LAS SOLICITUDES DE AMISTAD AHORA
-
-    # Lista filter para traerme las solicitudes que me pertenecen
     filters = [or_(FriendRequest.sender_id == user.id, FriendRequest.receiver_id == user.id)]
 
-    # Si status no es None, clasificar por status
     if status is not None:
         filters.append(FriendRequest.status == status)
 
-    # COnsulta a la base de datos
     stmt2 = (
         select(FriendRequest)
         .where(*filters)
@@ -108,16 +100,9 @@ async def list_inbox_service(
     items.sort(key=_created_at, reverse=True)
 
     # Paginacion
-    total_items = len(items)
+    calc = calculate_pagination(page, pageSize, len(items))
+    items = items[calc.offset : calc.offset + calc.page_size]
 
-    if page is not None:
-        pageSize = pageSize or 10
-        start = (page - 1) * pageSize
-        items = items[start : start + pageSize]
-        total_pages = math.ceil(total_items / pageSize)
-    else:
-        total_pages = 1 if items else 0
-
-    response = PaginatedInboxResponse(items=items, total_pages=total_pages)
+    response = PaginatedInboxResponse(items=items, total_pages=calc.total_pages)
 
     return response

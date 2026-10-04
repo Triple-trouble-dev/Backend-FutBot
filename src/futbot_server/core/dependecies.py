@@ -1,3 +1,6 @@
+import math
+from dataclasses import dataclass
+
 import jwt
 from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
@@ -27,3 +30,37 @@ async def get_current_user(
         raise UnauthorizedError("Token inválido o expirado.") from None
 
     return user
+
+
+# ----------------------------------------------------------------------------
+# con @dataclass, python genera automáticamente el método __init__ y
+# otros métodos útiles como __repr__, __eq__, etc ().
+@dataclass
+class PageCalc:
+    offset: int
+    page_size: int
+    total_pages: int
+
+
+def calculate_pagination(page: int | None, page_size: int | None, total_items: int) -> PageCalc:
+    # Calcula offset, page_size efectivo y total_pages.
+    if page_size is not None:
+        safe_page_size = page_size
+    else:
+        safe_page_size = 10
+
+    if page is None:
+        if total_items != 0:
+            effective_page_size = total_items
+        else:
+            effective_page_size = 1
+        return PageCalc(offset=0, page_size=effective_page_size, total_pages=1)
+
+    offset = (page - 1) * safe_page_size
+
+    if total_items > 0:
+        total_pages = math.ceil(total_items / safe_page_size)
+    else:
+        total_pages = 1
+
+    return PageCalc(offset=offset, page_size=safe_page_size, total_pages=total_pages)
