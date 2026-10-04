@@ -10,9 +10,9 @@ from futbot_server.models.enums import LeagueStatus, LineupRole
 from futbot_server.models.user import User
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
-    LeagueResponse
     LeagueDetailResponse,
     LeagueItemResponse,
+    LeagueResponse,
     TeamDetailResponse,
 )
 from futbot_server.services.behaviors import get_club_from_user
@@ -118,6 +118,7 @@ async def list_leagues(
         )
         for league in paginated
     ]
+
 
 # -----------------------------------------
 async def check_league_name(db: AsyncSession, name: str) -> None:

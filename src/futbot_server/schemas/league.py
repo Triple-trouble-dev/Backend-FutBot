@@ -32,6 +32,8 @@ class LeagueItemResponse(BaseModel):
     match_duration: int
     is_private: bool
     status: LeagueStatus
+
+
 # ------------------------------------
 # Crear liga -------------------------
 # ------------------------------------

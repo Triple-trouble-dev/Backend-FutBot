@@ -3,8 +3,13 @@ from fastapi import APIRouter, Depends, status
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
 from futbot_server.models.user import User
-from futbot_server.schemas.league import LeagueDetailResponse, LeagueItemResponse, LeagueResponse, CreateLeagueRequest
-from futbot_server.services.league import get_league_detail, list_leagues, create_league
+from futbot_server.schemas.league import (
+    CreateLeagueRequest,
+    LeagueDetailResponse,
+    LeagueItemResponse,
+    LeagueResponse,
+)
+from futbot_server.services.league import create_league, get_league_detail, list_leagues
 
 router = APIRouter(prefix="/leagues", tags=["Ligas"])
 
