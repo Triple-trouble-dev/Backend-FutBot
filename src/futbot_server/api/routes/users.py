@@ -2,9 +2,10 @@ from fastapi import APIRouter, Depends, status
 
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
+from futbot_server.core.exceptions import NotFoundError
 from futbot_server.models.user import User
-from futbot_server.schemas.users import UserResponse, UserSearchResponse
-from futbot_server.services.users import search_users
+from futbot_server.schemas.users import OnboardingUpdateRequest, UserResponse, UserSearchResponse
+from futbot_server.services.users import search_users, update_onboarding
 
 router = APIRouter(prefix="/users", tags=["Usuarios"])
 
@@ -29,3 +30,17 @@ async def search_users_endpoint(
         page=page,
         page_size=page_size,
     )
+
+
+@router.patch("/onboarding", response_model=UserResponse, status_code=status.HTTP_200_OK)
+async def update_onboarding_endpoint(
+    request: OnboardingUpdateRequest,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> User:
+    updated_user = await update_onboarding(db, current_user.id, request.status)
+
+    if not updated_user:
+        raise NotFoundError(message="Usuario no encontrado")
+
+    return updated_user

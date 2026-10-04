@@ -13,6 +13,7 @@ from futbot_server.core.dependecies import get_current_user
 from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
+    ForbiddenError,
     NotFoundError,
     ValidationError,
 )
@@ -25,8 +26,17 @@ from futbot_server.models.user import User
 from futbot_server.schemas.friendlies import (
     FriendlyCreateRequest,
     FriendlyStarter,
+    LineupInput,
+    LineupStarterInput,
+    ResolveFriendlyRequest,
 )
-from futbot_server.services.friendlies import create_friendly_service
+from futbot_server.services.friendlies import (
+    create_friendly_service,
+    get_club,
+    get_friendly_invite,
+    resolve_friendly,
+    validate_lineup,
+)
 
 # Helpers
 
@@ -673,3 +683,372 @@ async def test_route_create_friendly_success_201() -> None:
     assert "id" in body
     assert "sender_lineup_id" in body
     assert "created_at" in body
+
+
+# -------------------------------------------
+# aceptar-rechazar amistoso -----------------
+# -------------------------------------------
+
+
+def test_request_accepted_with_lineup_ok():
+    lineup = LineupInput(
+        formation="1-1-1",
+        starters=[LineupStarterInput(id="p1", order=1)],
+        substitutes=["p2"],
+    )
+
+    data = ResolveFriendlyRequest(status="accepted", lineup=lineup)
+
+    assert data.status == "accepted"
+    assert data.lineup is lineup
+
+
+def test_request_invalid_status_fails():
+    with pytest.raises(PydanticValidationError):
+        ResolveFriendlyRequest(status="pending")
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_friendly_invite_not_found():
+    user = MagicMock(id="u2")
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = None
+
+    with pytest.raises(NotFoundError):
+        await get_friendly_invite(mock_db, "inv-1", user)
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_friendly_invite_user_not_opponent():
+    user = MagicMock(id="otro-usuario-no-oponente")
+    invite = MagicMock(opponent_id="desafiado", status=FriendlyStatus.PENDING)
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = invite
+
+    with pytest.raises(ForbiddenError):
+        await get_friendly_invite(mock_db, "inv-1", user)
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_friendly_invite_resolved():
+    user = MagicMock(id="desafiado")
+    invite = MagicMock(opponent_id="desafiado", status=FriendlyStatus.REJECTED)
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = invite
+
+    with pytest.raises(ConflictError):
+        await get_friendly_invite(mock_db, "inv-1", user)
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_friendly_invite_success():
+    user = MagicMock(id="desafiado")
+    invite = MagicMock(opponent_id="desafiado", status=FriendlyStatus.PENDING)
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = invite
+
+    result = await get_friendly_invite(mock_db, "inv-1", user)
+
+    assert result is invite
+
+
+# ---------------------------------------------------------------------------------
+# get_club
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_club_success():
+    club = MagicMock(id="club-1")
+
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = club
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    result = await get_club(mock_db, "desafiado")
+
+    assert result is club
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_club_not_found():
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = None
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    with pytest.raises(NotFoundError):
+        await get_club(mock_db, "desafiado")
+
+
+# ---------------------------------------------------------------------------------
+# validate_lineup
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_validate_lineup_no_starters():
+    club = MagicMock(id="club-1")
+    lineup = LineupInput(formation="1-1-1", starters=[], substitutes=["p2"])
+
+    mock_db = AsyncMock()
+
+    with pytest.raises(ValidationError):
+        await validate_lineup(mock_db, lineup, club)
+
+    mock_db.execute.assert_not_called()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_validate_lineup_duplicated_players():
+    # p1 es titular y también suplente
+    club = MagicMock(id="club-1")
+    lineup = LineupInput(
+        formation="1-1-1",
+        starters=[LineupStarterInput(id="p1", order=1)],
+        substitutes=["p1"],
+    )
+
+    mock_db = AsyncMock()
+
+    with pytest.raises(ValidationError):
+        await validate_lineup(mock_db, lineup, club)
+
+    mock_db.execute.assert_not_called()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_validate_lineup_some_players_not_exist():
+    club = MagicMock(id="club-1")
+    lineup = LineupInput(
+        formation="1-1-1",
+        starters=[LineupStarterInput(id="p1", order=1)],
+        substitutes=["p2"],
+    )
+
+    # la base devuelve solo 1 de los 2 jugadores pedidos
+    player_1 = MagicMock(id="p1", club_id="club-1", behavior_id="b1")
+
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = [player_1]
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    with pytest.raises(ValidationError):
+        await validate_lineup(mock_db, lineup, club)
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_validate_lineup_player_from_another_club():
+    club = MagicMock(id="club-1")
+    lineup = LineupInput(
+        formation="1-1-1",
+        starters=[LineupStarterInput(id="p1", order=1)],
+        substitutes=["p2"],
+    )
+
+    player_1 = MagicMock(id="p1", club_id="club-1", behavior_id="b1")
+    player_2 = MagicMock(id="p2", club_id="club-2", behavior_id="b2")  # otro club
+
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = [player_1, player_2]
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    with pytest.raises(ValidationError):
+        await validate_lineup(mock_db, lineup, club)
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_validate_lineup_player_without_behavior():
+    club = MagicMock(id="club-1")
+    lineup = LineupInput(
+        formation="1-1-1",
+        starters=[LineupStarterInput(id="p1", order=1)],
+        substitutes=["p2"],
+    )
+
+    player_1 = MagicMock(id="p1", club_id="club-1", behavior_id="b1")
+    player_2 = MagicMock(id="p2", club_id="club-1", behavior_id=None)
+
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = [player_1, player_2]
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    with pytest.raises(ValidationError):
+        await validate_lineup(mock_db, lineup, club)
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_validate_lineup_success():
+    club = MagicMock(id="club-1")
+    lineup = LineupInput(
+        formation="1-1-1",
+        starters=[
+            LineupStarterInput(id="p1", order=1),
+            LineupStarterInput(id="p2", order=2),
+        ],
+        substitutes=["p3"],
+    )
+
+    player_1 = MagicMock(id="p1", club_id="club-1", behavior_id="b1")
+    player_2 = MagicMock(id="p2", club_id="club-1", behavior_id="b2")
+    player_3 = MagicMock(id="p3", club_id="club-1", behavior_id="b3")
+
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = [player_1, player_2, player_3]
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    result = await validate_lineup(mock_db, lineup, club)
+
+    assert result is None
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_invite_not_found():
+    current_user = MagicMock(id="u2")
+    data = ResolveFriendlyRequest(status="rejected")
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = None
+
+    with pytest.raises(NotFoundError):
+        await resolve_friendly(mock_db, "inv-1", data, current_user)
+
+    mock_db.commit.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_resolve_friendly_accepted():
+    current_user = MagicMock(id="u2")
+    lineup = LineupInput(
+        formation="1-1-1",
+        starters=[LineupStarterInput(id="p1", order=1)],
+        substitutes=["p2"],
+    )
+    data = ResolveFriendlyRequest(status="accepted", lineup=lineup)
+    invite = MagicMock(id="inv-1", sender_id="u1", opponent_id="u2", status=FriendlyStatus.PENDING)
+
+    club_result = MagicMock()
+    club_result.scalar_one_or_none.return_value = MagicMock(id="club-1")
+
+    player_1 = MagicMock(id="p1", club_id="club-1", behavior_id="b1")
+    player_2 = MagicMock(id="p2", club_id="club-1", behavior_id="b2")
+    players_result = MagicMock()
+    players_result.scalars.return_value.all.return_value = [player_1, player_2]
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = invite
+
+    mock_db.execute.side_effect = [club_result, players_result]
+
+    result = await resolve_friendly(mock_db, "inv-1", data, current_user)
+
+    assert result.id == "inv-1"
+    assert result.status == "accepted"
+    assert result.sender_id == "u1"
+    assert result.opponent_id == "u2"
+    assert invite.status == FriendlyStatus.ACCEPTED
+    mock_db.commit.assert_awaited_once()
+    mock_db.refresh.assert_awaited_once_with(invite)
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_resolve_friendly_accepted_user_without_club():
+    current_user = MagicMock(id="u2")
+    lineup = LineupInput(
+        formation="1-1-1",
+        starters=[LineupStarterInput(id="p1", order=1)],
+        substitutes=[],
+    )
+    data = ResolveFriendlyRequest(status="accepted", lineup=lineup)
+    invite = MagicMock(id="inv-1", sender_id="u1", opponent_id="u2", status=FriendlyStatus.PENDING)
+
+    club_result = MagicMock()
+    club_result.scalar_one_or_none.return_value = None  # no tiene club
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = invite
+    mock_db.execute.side_effect = [club_result]
+
+    with pytest.raises(NotFoundError):
+        await resolve_friendly(mock_db, "inv-1", data, current_user)
+
+    assert invite.status == FriendlyStatus.PENDING
+    mock_db.commit.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_resolve_friendly_rejected():
+    current_user = MagicMock(id="u2")
+    data = ResolveFriendlyRequest(status="rejected")
+    invite = MagicMock(id="inv-1", sender_id="u1", opponent_id="u2", status=FriendlyStatus.PENDING)
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = invite
+
+    result = await resolve_friendly(mock_db, "inv-1", data, current_user)
+
+    assert result.id == "inv-1"
+    assert result.status == "rejected"
+    assert result.sender_id == "u1"
+    assert result.opponent_id == "u2"
+    assert invite.status == FriendlyStatus.REJECTED
+    mock_db.commit.assert_awaited_once()
+    mock_db.refresh.assert_awaited_once_with(invite)
+    # al rechazar no se busca club ni jugadores
+    mock_db.execute.assert_not_called()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_resolve_friendly_accepted_invalid_lineup():
+    current_user = MagicMock(id="u2")
+    lineup = LineupInput(
+        formation="1-1-1",
+        starters=[LineupStarterInput(id="p1", order=1)],
+        substitutes=["p2"],
+    )
+    data = ResolveFriendlyRequest(status="accepted", lineup=lineup)
+    invite = MagicMock(id="inv-1", sender_id="u1", opponent_id="u2", status=FriendlyStatus.PENDING)
+
+    club_result = MagicMock()
+    club_result.scalar_one_or_none.return_value = MagicMock(id="club-1")
+
+    # la base devuelve solo 1 de los 2 jugadores -> lineup inválida
+    player_1 = MagicMock(id="p1", club_id="club-1", behavior_id="b1")
+    players_result = MagicMock()
+    players_result.scalars.return_value.all.return_value = [player_1]
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = invite
+    mock_db.execute.side_effect = [club_result, players_result]
+
+    with pytest.raises(ValidationError):
+        await resolve_friendly(mock_db, "inv-1", data, current_user)
+
+    assert invite.status == FriendlyStatus.PENDING
+    mock_db.commit.assert_not_awaited()
