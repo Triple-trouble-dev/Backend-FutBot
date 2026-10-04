@@ -6,10 +6,17 @@ from futbot_server.models.user import User
 from futbot_server.schemas.friendlies import (
     FriendlyCreateRequest,
     FriendlyCreateResponse,
+    FriendlyListDirection,
+    FriendlyListFilter,
+    FriendlyListResponse,
     ResolveFriendlyRequest,
     ResolveFriendlyResponse,
 )
-from futbot_server.services.friendlies import create_friendly_service, resolve_friendly
+from futbot_server.services.friendlies import (
+    create_friendly_service,
+    friendly_list_service,
+    resolve_friendly,
+)
 
 router = APIRouter(prefix="/friendlies", tags=["Amistosos"])
 
@@ -24,6 +31,25 @@ async def create_friendly(
         db=db,
         data=data,
         user=current_user,
+    )
+
+
+@router.get("", response_model=FriendlyListResponse, status_code=status.HTTP_200_OK)
+async def list_of_friendlies(
+    db: DbSessionDep,
+    direction: FriendlyListDirection | None = None,
+    status: FriendlyListFilter | None = None,
+    page: int | None = None,
+    pageSize: int | None = 10,
+    current_user: User = Depends(get_current_user),
+) -> FriendlyListResponse:
+    return await friendly_list_service(
+        db=db,
+        user=current_user,
+        status=status,
+        page=page,
+        pageSize=pageSize,
+        direction=direction,
     )
 
 
