@@ -375,23 +375,6 @@ async def test_route_list_leagues_pagination_200() -> None:
 
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_route_list_leagues_pagination_snake_case_page_size_200() -> None:
-    # query param page_size in snake_case also paginates returned leagues
-    user = User(id="user-1", username="test_user")
-    leagues = [_make_sample_league(league_id=f"l-{i}", name=f"Liga {i}") for i in range(10)]
-    mock_db = _make_mock_db(leagues)
-
-    status_code, body = await _make_http_get(
-        params={"page": 2, "page_size": 3}, user=user, mock_db=mock_db
-    )
-
-    assert status_code == 200
-    assert len(body) == 3
-    assert body[0]["id"] == "l-3"
-
-
-# ---------------------------------------------------------------------------------
-@pytest.mark.asyncio
 async def test_route_list_leagues_swagger_ui_available() -> None:
     # swagger ui documentation is accessible
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
