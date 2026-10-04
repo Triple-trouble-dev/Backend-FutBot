@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, status
 
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
@@ -19,14 +19,14 @@ async def list_leagues_endpoint(
     db: DbSessionDep,
     q: str | None = None,
     page: int | None = None,
-    page_size: int | None = Query(None, alias="pageSize"),
+    pageSize: int | None = None,
     current_user: User = Depends(get_current_user),
 ) -> list[LeagueItemResponse]:
     return await list_leagues(
         db=db,
         q=q,
         page=page,
-        page_size=page_size,
+        page_size=pageSize,
     )
 
 
