@@ -7,8 +7,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fastapi.websockets import WebSocketDisconnect
 
-from futbot_server.api.routes.matches import active_matches, router
+from futbot_server.api.routes.matches import router
 from futbot_server.core.dependecies import get_db_session
+from futbot_server.services.match import active_matches
 
 app = FastAPI()
 app.include_router(router)
