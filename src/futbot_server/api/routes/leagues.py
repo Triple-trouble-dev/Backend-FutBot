@@ -9,7 +9,12 @@ from futbot_server.schemas.league import (
     LeagueItemResponse,
     LeagueResponse,
 )
-from futbot_server.services.league import create_league, get_league_detail, list_leagues, quit_league
+from futbot_server.services.league import (
+    create_league,
+    get_league_detail,
+    list_leagues,
+    quit_league,
+)
 
 router = APIRouter(prefix="/leagues", tags=["Ligas"])
 

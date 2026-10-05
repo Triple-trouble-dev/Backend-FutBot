@@ -123,6 +123,8 @@ async def list_leagues(
         )
         for league in paginated
     ]
+
+
 async def quit_league(
     db: AsyncSession,
     league_id: str,
