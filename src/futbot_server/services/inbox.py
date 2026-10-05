@@ -80,6 +80,7 @@ async def list_inbox_service(
                 sender=users_by_id[invite.sender_id],
                 recipient=users_by_id[invite.opponent_id],
                 status=invite.status,
+                match_id=invite.match_id,
                 created_at=invite.created_at,
             )
         )
