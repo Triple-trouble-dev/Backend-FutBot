@@ -1,7 +1,7 @@
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import jwt
 import pytest
@@ -15,12 +15,14 @@ from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
     NotFoundError,
+    UnauthorizedError,
     ValidationError,
 )
 from futbot_server.core.security import create_access_token
 from futbot_server.main import app
+from futbot_server.models import Player
 from futbot_server.models.club import Club
-from futbot_server.models.competition import League
+from futbot_server.models.competition import League, LeagueMembership
 from futbot_server.models.enums import LeagueStatus
 from futbot_server.models.user import User
 from futbot_server.schemas.friendlies import LineupInput, LineupStarterInput
@@ -30,7 +32,12 @@ from futbot_server.schemas.league import (
     LeagueResponse,
     TeamDetailResponse,
 )
-from futbot_server.services.league import check_league_name, create_league, get_league_detail
+from futbot_server.services.league import (
+    check_league_name,
+    create_league,
+    get_league_detail,
+    join_league_service,
+)
 
 # Helpers
 
@@ -125,6 +132,26 @@ async def _make_http_get(
             return response.status_code, response.json()
     finally:
         app.dependency_overrides.clear()
+
+
+def _make_join_user(has_club: bool = True) -> MagicMock:
+    club = MagicMock(id="club-1") if has_club else None
+    return MagicMock(club=club)
+
+
+def _make_join_lineup(
+    starter_ids: tuple[str, ...] = ("p1", "p2", "p3"),
+    orders: tuple[int, ...] = (1, 2, 3),
+    substitutes: tuple[str, ...] = ("p4", "p5", "p6"),
+) -> LineupInput:
+    return LineupInput(
+        formation="1-1-1",
+        starters=[
+            LineupStarterInput(id=pid, order=order)
+            for pid, order in zip(starter_ids, orders, strict=True)
+        ],
+        substitutes=list(substitutes),
+    )
 
 
 # Service layer tests
@@ -360,6 +387,39 @@ def test_league_detail_response_schema_missing_fields() -> None:
     # incomplete payload missing required fields raises validation error
     with pytest.raises(PydanticValidationError):
         LeagueDetailResponse.model_validate({"id": "l-1", "name": "Liga Incompleta"})
+
+
+# -------------------------------------------------
+# Base de datos falsa
+def _make_join_db(
+    league: League | None,
+    enrolled_ids: list[str] | None = None,
+    players: list[Player] | None = None,
+) -> AsyncMock:
+    mock_db = AsyncMock()
+    mock_db.add = MagicMock()
+    mock_db.get.return_value = league
+    enrolled_result = MagicMock()
+    enrolled_result.scalars.return_value.all.return_value = enrolled_ids or []
+    players_result = MagicMock()
+    players_result.scalars.return_value.all.return_value = players or []
+    mock_db.execute.side_effect = [enrolled_result, players_result]
+    return mock_db
+
+
+# ---------------------------------------------------
+def _make_join_players(count: int = 6, without_behavior: int | None = None) -> list[Player]:
+    return [
+        Player(
+            id=f"p{i}",
+            club_id="club-1",
+            name=f"Jugador {i}",
+            number=i,
+            is_active=True,
+            behavior_id=None if i == without_behavior else f"beh-{i}",
+        )
+        for i in range(1, count + 1)
+    ]
 
 
 # HTTP Route tests (GET /leagues/{id}) with status codes
@@ -644,6 +704,82 @@ async def test_route_get_league_detail_openapi_documentation() -> None:
     assert any("OAuth2PasswordBearer" in sec for sec in security)
 
 
+# NotFoundError si la liga no existe o el usuario no tiene club
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_league, has_club", [(False, True), (True, False)])
+async def test_user_without_club_not_existing_league(has_league: bool, has_club: bool) -> None:
+
+    league = _make_sample_league() if has_league else None
+    db = _make_join_db(league)
+
+    with pytest.raises(NotFoundError):
+        await join_league_service(
+            db=db,
+            league_id="league-123",
+            user=_make_join_user(has_club),
+            lineup=_make_join_lineup(),
+        )
+
+    db.commit.assert_not_awaited()
+
+
+# Contraseña para entrar a la liga
+# @pytest.mark.asyncio
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "password, password_hash",
+    [(None, "hash"), ("clave", None), ("incorrecta", "hash")],
+)
+async def test_join_league_private_unauthorized_401(
+    password: str | None, password_hash: str | None
+) -> None:
+    # sin contraseña, liga privada sin hash, o contraseña incorrecta
+    league = _make_sample_league(is_private=True)
+    league.password_hash = password_hash
+    db = _make_join_db(league)
+
+    with (
+        patch("futbot_server.services.league.verify_password", return_value=False),
+        pytest.raises(UnauthorizedError),
+    ):
+        await join_league_service(
+            db=db,
+            league_id=league.id,
+            user=_make_join_user(),
+            lineup=_make_join_lineup(),
+            password=password,
+        )
+
+    db.commit.assert_not_awaited()
+
+
+# Liga en curso o llena
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "league_kwargs, enrolled_ids",
+    [
+        ({"status": LeagueStatus.IN_PROGRESS}, []),  # ya empezó
+        ({"min_teams": 2, "max_teams": 2}, ["club-a", "club-b"]),  # llena
+        ({}, ["club-1"]),  # el club ya está inscripto
+    ],
+)
+async def test_join_league_conflict_409(
+    league_kwargs: dict[str, Any], enrolled_ids: list[str]
+) -> None:
+    league = _make_sample_league(**league_kwargs)
+    db = _make_join_db(league, enrolled_ids=enrolled_ids)
+
+    with pytest.raises(ConflictError):
+        await join_league_service(
+            db=db,
+            league_id=league.id,
+            user=_make_join_user(),
+            lineup=_make_join_lineup(),
+        )
+
+    db.commit.assert_not_awaited()
+
+
 # -----------------------------------
 # Crear liga ------------------------
 # -----------------------------------
@@ -673,6 +809,56 @@ async def check_league_name_no_unique():
 
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "lineup, players",
+    [
+        (_make_join_lineup(starter_ids=("p1", "p2"), orders=(1, 2)), []),  # 2 titulares
+        (_make_join_lineup(orders=(1, 2, 2)), []),  # órdenes repetidos
+        (_make_join_lineup(substitutes=("p1", "p5", "p6")), []),  # jugador repetido
+        (_make_join_lineup(), _make_join_players(count=5)),  # ajeno o inactivo
+        (_make_join_lineup(), _make_join_players(without_behavior=3)),  # sin comportamiento
+    ],
+)
+async def test_join_league_invalid_lineup_422(lineup: LineupInput, players: list[Player]) -> None:
+    league = _make_sample_league()
+    db = _make_join_db(league, players=players)
+
+    with pytest.raises(ValidationError):
+        await join_league_service(
+            db=db,
+            league_id=league.id,
+            user=_make_join_user(),
+            lineup=lineup,
+        )
+
+    db.commit.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+@patch("futbot_server.services.league.verify_password", return_value=True)
+async def test_join_league_success(mock_verify: MagicMock) -> None:
+    league = _make_sample_league(is_private=True)
+    league.password_hash = "hash"
+    db = _make_join_db(league, players=_make_join_players())
+
+    await join_league_service(
+        db=db,
+        league_id=league.id,
+        user=_make_join_user(),
+        lineup=_make_join_lineup(),
+        password="clave",
+    )
+
+    # 8 items: 1 lineup + 3 starters + 3 substitutes + 1 membership
+    assert db.add.call_count == 8
+    membership = db.add.call_args_list[-1].args[0]
+    assert isinstance(membership, LeagueMembership)
+    assert membership.league_id == league.id
+    assert membership.club_id == "club-1"
+    db.commit.assert_awaited_once()
+
+
 async def create_league_success():
     club = MagicMock(id="club-1")
     user = MagicMock(id="user-1", club=club)

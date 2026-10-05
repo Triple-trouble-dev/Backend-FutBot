@@ -23,6 +23,11 @@ class LeagueDetailResponse(BaseModel):
     teams: list[TeamDetailResponse]
 
 
+class JoinLeagueRequest(BaseModel):
+    password: str | None = None
+    lineup: LineupInput
+
+
 class LeagueItemResponse(BaseModel):
     id: str
     name: str
