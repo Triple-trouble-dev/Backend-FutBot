@@ -2,7 +2,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from futbot_server.core.exceptions import BadRequestError, ConflictError, NotFoundError
+from futbot_server.core.exceptions import (
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+    UnauthorizedError,
+)
 from futbot_server.core.security import hash_password
 from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.competition import League, LeagueMembership
@@ -118,6 +123,45 @@ async def list_leagues(
         )
         for league in paginated
     ]
+async def quit_league(
+    db: AsyncSession,
+    league_id: str,
+    user_id: str,
+) -> None:
+    if not league_id or not league_id.strip():
+        raise NotFoundError(message="La liga no existe")
+
+    league = await db.get(League, league_id.strip())
+    if league is None:
+        raise NotFoundError(message="La liga no existe")
+
+    # get user_club for future checks
+    user_club_query = await db.execute(select(Club).where(Club.owner_id == user_id))
+    user_club = user_club_query.scalar_one_or_none()
+    if user_club is None:
+        raise NotFoundError(message="No tenes club, por lo que no estas participando en esta liga")
+
+    membership_query = await db.execute(
+        select(LeagueMembership).where(
+            LeagueMembership.league_id == league.id,
+            LeagueMembership.club_id == user_club.id,
+        )
+    )
+    membership = membership_query.scalar_one_or_none()
+    if membership is None:
+        raise NotFoundError(message="No estas participando en esta liga")
+
+    if league.status == LeagueStatus.IN_PROGRESS:
+        raise BadRequestError(message="La liga ya inicio, no se puede abandonar")
+
+    if league.host_club_id == user_club.id:
+        raise UnauthorizedError(message="El dueño de la liga no puede abandonar la liga")
+
+    if league.status == LeagueStatus.FINISHED:
+        raise BadRequestError(message="La liga ya finalizo, no se puede abandonar")
+
+    await db.delete(membership)
+    await db.commit()
 
 
 # -----------------------------------------

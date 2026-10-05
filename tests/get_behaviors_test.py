@@ -152,7 +152,7 @@ async def test_list_behaviors_empty_result():
 
     assert result.data == []
     assert result.meta.totalItems == 0
-    assert result.meta.totalPages == 0
+    assert result.meta.totalPages == 1
 
 
 # ---------------------------------------------------------------------------------

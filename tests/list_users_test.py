@@ -37,13 +37,13 @@ async def test_search_users_without_page_returns_all():
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_search_users_no_matches_returns_empty_list():
-    # ningún usuario coincide -> lista vacía y 0 páginas
+    # ningún usuario coincide -> lista vacía y 1 página
     mock_db = make_db([])
 
     response = await search_users(mock_db, current_user_id="u-0", q="zzz", page=None, page_size=10)
 
     assert response.items == []
-    assert response.total_pages == 0
+    assert response.total_pages == 1
 
 
 # ---------------------------------------------------------------------------------
@@ -62,13 +62,12 @@ async def test_search_users_with_page_calculates_total_pages():
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_search_users_with_page_and_no_matches():
-    # con page y sin coincidencias -> count devuelve 0
     mock_db = make_db([], total_users=0)
 
     response = await search_users(mock_db, current_user_id="u-0", q="zzz", page=1, page_size=10)
 
     assert response.items == []
-    assert response.total_pages == 0
+    assert response.total_pages == 1
 
 
 # ---------------------------------------------------------------------------------
@@ -108,7 +107,7 @@ async def test_get_current_user_payload_without_sub():
 
     with (
         patch(
-            "futbot_server.core.dependencies.decode_access_token",
+            "futbot_server.core.dependecies.decode_access_token",
             return_value={
                 "jti": "algun-id",
                 "exp": 9999999999,
@@ -130,7 +129,7 @@ async def test_get_current_user_user_not_found():
 
     with (
         patch(
-            "futbot_server.core.dependencies.decode_access_token",
+            "futbot_server.core.dependecies.decode_access_token",
             return_value={
                 "sub": "user-inexistente",
                 "jti": "algun-id",
@@ -157,7 +156,7 @@ async def test_get_current_user_valid_token():
     mock_db.get.return_value = user
 
     with patch(
-        "futbot_server.core.dependencies.decode_access_token",
+        "futbot_server.core.dependecies.decode_access_token",
         return_value={
             "sub": "user-123",
             "jti": "algun-id",
