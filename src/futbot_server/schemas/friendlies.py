@@ -48,6 +48,7 @@ class FriendlyListItem(BaseModel):
     opponent_club: FriendlyOpponentClub
     status: FriendlyStatus
     user_is_sender: bool
+    match_id: str | None = None
     result: FriendlyResult | None = None  # Es opcional en caso de que el partido no haya terminado
 
 

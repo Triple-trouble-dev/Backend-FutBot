@@ -266,6 +266,7 @@ async def friendly_list_service(
                 ),
                 status=invite.status,
                 user_is_sender=user_is_sender,
+                match_id=invite.match_id,
                 result=result,
             )
         )
