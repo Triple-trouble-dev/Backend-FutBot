@@ -1,5 +1,6 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from futbot_server.core.exceptions import (
     BadRequestError,
@@ -18,6 +19,7 @@ from futbot_server.schemas.friendlies import LineupInput
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
     LeagueDetailResponse,
+    LeagueItemResponse,
     LeagueResponse,
     TeamDetailResponse,
 )
@@ -69,8 +71,102 @@ async def get_league_detail(
     )
 
 
-# alias for backward compatibility
-league_details = get_league_detail
+async def list_leagues(
+    db: AsyncSession,
+    q: str | None = None,
+    page: int | None = None,
+    page_size: int | None = None,
+) -> list[LeagueItemResponse]:
+    if page is not None and page < 1:
+        raise BadRequestError(message="page debe ser mayor o igual a 1")
+    if page_size is not None and page_size < 1:
+        raise BadRequestError(message="pageSize debe ser mayor o igual a 1")
+
+    leagues_query = (
+        select(League)
+        .options(selectinload(League.memberships))
+        .where(League.status.in_([LeagueStatus.PENDING, LeagueStatus.IN_PROGRESS]))
+        .order_by(League.created_at.desc(), League.id.asc())
+    )
+
+    leagues_result = await db.execute(leagues_query)
+    leagues = leagues_result.scalars().all()
+
+    if q and q.strip():
+        search_term = q.strip().lower()
+
+        filtered_leagues = []
+        for league in leagues:
+            if search_term in league.name.lower():
+                filtered_leagues.append(league)
+
+        leagues = filtered_leagues
+
+    # default is 10 by convention with the rest of the endpoints
+    if page_size is None:
+        page_size = 10
+
+    # return all items if page is not specified
+    if page is None:
+        paginated = leagues
+    else:
+        start = (page - 1) * page_size
+        paginated = leagues[start : start + page_size]
+
+    return [
+        LeagueItemResponse(
+            id=league.id,
+            name=league.name,
+            min_teams=league.min_teams,
+            max_teams=league.max_teams,
+            current_teams=len(league.memberships),
+            match_duration=league.match_duration,
+            is_private=league.is_private,
+            status=league.status,
+        )
+        for league in paginated
+    ]
+
+
+async def quit_league(
+    db: AsyncSession,
+    league_id: str,
+    user_id: str,
+) -> None:
+    if not league_id or not league_id.strip():
+        raise NotFoundError(message="La liga no existe")
+
+    league = await db.get(League, league_id.strip())
+    if league is None:
+        raise NotFoundError(message="La liga no existe")
+
+    # get user_club for future checks
+    user_club_query = await db.execute(select(Club).where(Club.owner_id == user_id))
+    user_club = user_club_query.scalar_one_or_none()
+    if user_club is None:
+        raise NotFoundError(message="No tenes club, por lo que no estas participando en esta liga")
+
+    membership_query = await db.execute(
+        select(LeagueMembership).where(
+            LeagueMembership.league_id == league.id,
+            LeagueMembership.club_id == user_club.id,
+        )
+    )
+    membership = membership_query.scalar_one_or_none()
+    if membership is None:
+        raise NotFoundError(message="No estas participando en esta liga")
+
+    if league.status == LeagueStatus.IN_PROGRESS:
+        raise BadRequestError(message="La liga ya inicio, no se puede abandonar")
+
+    if league.host_club_id == user_club.id:
+        raise UnauthorizedError(message="El dueño de la liga no puede abandonar la liga")
+
+    if league.status == LeagueStatus.FINISHED:
+        raise BadRequestError(message="La liga ya finalizo, no se puede abandonar")
+
+    await db.delete(membership)
+    await db.commit()
 
 
 async def join_league_service(

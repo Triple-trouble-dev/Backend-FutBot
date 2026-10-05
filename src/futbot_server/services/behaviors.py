@@ -1,8 +1,7 @@
-import math
-
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from futbot_server.core.dependecies import calculate_pagination
 from futbot_server.core.exceptions import ForbiddenError, NotFoundError
 from futbot_server.models import Club
 from futbot_server.models.behavior import Behavior
@@ -58,9 +57,7 @@ async def list_behaviors_service(
 ) -> PaginatedBehaviorResponse:
     club = await get_club_from_user(db, user)
 
-    # make sure it isnt negative
     safe_page = max(1, page)
-    safe_page_size = max(1, page_size)
 
     count_query = select(func.count(Behavior.id)).where(Behavior.club_id == club.id)
     items_query = select(Behavior).where(Behavior.club_id == club.id)
@@ -74,15 +71,12 @@ async def list_behaviors_service(
     count_result = await db.execute(count_query)
     total_items = count_result.scalar_one()
 
-    # calculate total pages
-    total_pages = math.ceil(total_items / safe_page_size) if total_items > 0 else 0
-    offset = (safe_page - 1) * safe_page_size
-
+    calc = calculate_pagination(safe_page, page_size, total_items)
     # apply ordering and pagination
     items_query = (
         items_query.order_by(Behavior.name.asc(), Behavior.id.asc())
-        .offset(offset)
-        .limit(safe_page_size)
+        .offset(calc.offset)
+        .limit(calc.page_size)
     )
 
     items_result = await db.execute(items_query)
@@ -99,8 +93,8 @@ async def list_behaviors_service(
     meta = PaginationMeta(
         totalItems=total_items,
         itemCount=len(items),
-        itemsPerPage=safe_page_size,
-        totalPages=total_pages,
+        itemsPerPage=calc.page_size,
+        totalPages=calc.total_pages,
         currentPage=safe_page,
     )
 

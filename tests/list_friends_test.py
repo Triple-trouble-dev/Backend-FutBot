@@ -107,7 +107,7 @@ async def test_search_friends_no_matches_returns_empty_list():
     )
 
     assert response.items == []
-    assert response.total_pages == 0
+    assert response.total_pages == 1
 
 
 # ---------------------------------------------------------------------------------
@@ -133,4 +133,4 @@ async def test_search_friends_with_page_and_no_matches():
     response = await search_friends(mock_db, current_user_id="u-0", q="zzz", page=1, page_size=10)
 
     assert response.items == []
-    assert response.total_pages == 0
+    assert response.total_pages == 1

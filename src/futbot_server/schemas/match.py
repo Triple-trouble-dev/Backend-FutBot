@@ -2,7 +2,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from futbot_server.models.enums import MatchType
+from futbot_server.models.enums import MatchStatus, MatchType
 
 # Ejemplo de la clase como json
 """
@@ -54,3 +54,57 @@ class MatchCreatePayload(BaseModel):
     away_club_id: str
     home_lineup_id: str
     away_lineup_id: str
+
+
+class BehaviorInMatch(BaseModel):
+    id: str
+    name: str
+    code: str
+
+
+class StarterInMatch(BaseModel):
+    id: str
+    name: str
+    number: int
+    order: int
+    behavior: BehaviorInMatch
+
+
+class SubstituteInMatch(BaseModel):
+    id: str
+    name: str
+    number: int
+    behavior: BehaviorInMatch
+
+
+class LineUpInMatch(BaseModel):
+    formation: str
+    starters: list[StarterInMatch]
+    substitutes: list[SubstituteInMatch]
+
+
+class HomeHelper(BaseModel):
+    id: str
+    name: str
+    avatar_url: str
+    score: int | None
+    lineup: LineUpInMatch | None
+
+
+class AwayHelper(BaseModel):
+    id: str
+    name: str
+    avatar_url: str
+    score: int | None
+    lineup: LineUpInMatch | None
+
+
+class MatchGetPayload(BaseModel):
+    id: str
+    league_id: str | None
+    status: MatchStatus
+    round: int
+    duration: int
+    match_time: float
+    home: HomeHelper
+    away: AwayHelper

@@ -1,8 +1,7 @@
-import math
-
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from futbot_server.core.dependecies import calculate_pagination
 from futbot_server.models import User
 from futbot_server.models.enums import OnboardingState
 from futbot_server.schemas.users import UserSearchItem, UserSearchResponse
@@ -17,25 +16,18 @@ async def search_users(
     )
     query = select(User).where(*filter_users).order_by(User.username, User.id)
 
-    if page_size is None:
-        page_size = 10
+    number_users = await db.scalar(select(func.count()).select_from(User).where(*filter_users))
+    if number_users is None:
+        number_users = 0
 
-    # no se quiere paginar
-    if page is None:
-        users = (await db.scalars(query)).all()
-        tot_pages = 1
-    else:
-        number_users = await db.scalar(select(func.count()).select_from(User).where(*filter_users))
-        if number_users is None:
-            number_users = 0
+    calc = calculate_pagination(page, page_size, number_users)
 
-        offset = (page - 1) * page_size
-        result = await db.scalars(query.offset(offset).limit(page_size))
-        users = result.all()
-        tot_pages = max(math.ceil(number_users / page_size), 1)
+    result = await db.scalars(query.offset(calc.offset).limit(calc.page_size))
+    users = result.all()
 
     return UserSearchResponse(
-        items=[UserSearchItem.model_validate(user) for user in users], total_pages=tot_pages
+        items=[UserSearchItem.model_validate(user) for user in users],
+        total_pages=calc.total_pages,
     )
 
 

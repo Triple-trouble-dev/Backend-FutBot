@@ -1,9 +1,8 @@
-import math
-
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from futbot_server.core.dependecies import calculate_pagination
 from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
@@ -52,22 +51,12 @@ async def search_friends(
                 filtered_friends.append(f)
         friends = filtered_friends
 
-    if page_size is None:
-        page_size = 10
-
-    # sin paginación -> se devuelve todo
-    if page is None:
-        paginated = friends
-        tot_pages = 1 if friends else 0
-    else:
-        total = len(friends)
-        start = (page - 1) * page_size
-        paginated = friends[start : start + page_size]
-        tot_pages = math.ceil(total / page_size)
+    calc = calculate_pagination(page, page_size, len(friends))
+    paginated = friends[calc.offset : calc.offset + calc.page_size]
 
     return FriendSearchResponse(
         items=[FriendSearchItem.model_validate(friend) for friend in paginated],
-        total_pages=tot_pages,
+        total_pages=calc.total_pages,
     )
 
 

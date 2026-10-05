@@ -7,11 +7,34 @@ from futbot_server.schemas.league import (
     CreateLeagueRequest,
     JoinLeagueRequest,
     LeagueDetailResponse,
+    LeagueItemResponse,
     LeagueResponse,
 )
-from futbot_server.services.league import create_league, get_league_detail, join_league_service
+from futbot_server.services.league import (
+    create_league,
+    get_league_detail,
+    join_league_service,
+    list_leagues,
+    quit_league,
+)
 
 router = APIRouter(prefix="/leagues", tags=["Ligas"])
+
+
+@router.get("", response_model=list[LeagueItemResponse], status_code=200)
+async def list_leagues_endpoint(
+    db: DbSessionDep,
+    q: str | None = None,
+    page: int | None = None,
+    pageSize: int | None = None,
+    current_user: User = Depends(get_current_user),
+) -> list[LeagueItemResponse]:
+    return await list_leagues(
+        db=db,
+        q=q,
+        page=page,
+        page_size=pageSize,
+    )
 
 
 @router.get("/{id}", response_model=LeagueDetailResponse, status_code=200)
@@ -24,6 +47,19 @@ async def get_league_detail_endpoint(
         db=db,
         league_id=id,
         current_user_id=current_user.id,
+    )
+
+
+@router.delete("/{id}/quitLeague", status_code=200)
+async def quit_league_endpoint(
+    id: str,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    return await quit_league(
+        db=db,
+        league_id=id,
+        user_id=current_user.id,
     )
 
 

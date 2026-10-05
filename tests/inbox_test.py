@@ -148,7 +148,7 @@ async def test_list_inbox_empty_returns_empty_list() -> None:
     response = await list_inbox_service(db=db, user=user, pageSize=10)
 
     assert response.items == []
-    assert response.total_pages == 0
+    assert response.total_pages == 1
 
 
 # 3-Flujo completo, controlo que devuelva

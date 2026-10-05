@@ -28,6 +28,17 @@ class JoinLeagueRequest(BaseModel):
     lineup: LineupInput
 
 
+class LeagueItemResponse(BaseModel):
+    id: str
+    name: str
+    min_teams: int
+    max_teams: int
+    current_teams: int
+    match_duration: int
+    is_private: bool
+    status: LeagueStatus
+
+
 # ------------------------------------
 # Crear liga -------------------------
 # ------------------------------------
