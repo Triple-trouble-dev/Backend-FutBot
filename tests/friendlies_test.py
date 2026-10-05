@@ -2,7 +2,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -19,7 +19,7 @@ from futbot_server.core.exceptions import (
 )
 from futbot_server.main import app
 from futbot_server.models.club import Club
-from futbot_server.models.enums import FriendlyStatus
+from futbot_server.models.enums import FriendlyStatus, LineupRole
 from futbot_server.models.player import Player
 from futbot_server.models.social import FriendlyInvite
 from futbot_server.models.user import User
@@ -1337,38 +1337,81 @@ async def test_invite_not_found():
 
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_resolve_friendly_accepted():
-    current_user = MagicMock(id="u2")
+@patch("futbot_server.services.friendlies.create_match_service")
+async def test_resolve_friendly_accepted(mock_create_match):
+    # Evitamos que se ejecute la lógica real del partido y devolvemos un ID de mentira
+    mock_create_match.return_value = str(uuid.uuid4())
+
+    current_user = MagicMock(id=str(uuid.uuid4()))
     lineup = LineupInput(
         formation="1-1-1",
         starters=[LineupStarterInput(id="p1", order=1)],
         substitutes=["p2"],
     )
     data = ResolveFriendlyRequest(status="accepted", lineup=lineup)
-    invite = MagicMock(id="inv-1", sender_id="u1", opponent_id="u2", status=FriendlyStatus.PENDING)
 
-    club_result = MagicMock()
-    club_result.scalar_one_or_none.return_value = MagicMock(id="club-1")
+    # Mock de la invitación
+    invite = MagicMock()
+    invite.id = str(uuid.uuid4())
+    invite.sender_id = str(uuid.uuid4())
+    invite.opponent_id = current_user.id
+    invite.status = FriendlyStatus.PENDING
+    invite.sender_lineup_id = "lineup-home"
+    invite.match_id = None
 
-    player_1 = MagicMock(id="p1", club_id="club-1", behavior_id="b1")
-    player_2 = MagicMock(id="p2", club_id="club-1", behavior_id="b2")
+    # Mock de la alineación local (home_lineup) que trae de base de datos
+    home_lineup = MagicMock(id="lineup-home")
+    lp_home = MagicMock(role=LineupRole.STARTER, order=1)
+    # Stats obligatorias que lee el servicio para armar el MatchCreatePayload
+    lp_home.player = MagicMock(id="p_home", speed=10, control=10, power=10, agility=10, strength=10)
+    lp_home.player.behavior = MagicMock(code="home_script")
+    home_lineup.lineup_players = [lp_home]
+
+    mock_db = AsyncMock()
+    # db.get se llama 2 veces: 1 para la invitación, 1 para home_lineup
+    mock_db.get.side_effect = [invite, home_lineup]
+
+    # Mocks para las 4 llamadas a db.execute
+    # Llamada 1: Club del visitante (current_user)
+    club_away_result = MagicMock()
+    club_away_result.scalar_one_or_none.return_value = MagicMock(id="club-away")
+
+    # Llamada 2: Validación de la alineación visitante (busca p1 y p2)
+    player_1 = MagicMock(
+        id="p1", club_id="club-away", speed=5, control=5, power=5, agility=5, strength=5
+    )
+    player_1.behavior = MagicMock(code="away_script")
+    player_1.behavior_id = "beh-1"
+    player_2 = MagicMock(id="p2", club_id="club-away")
+    player_2.behavior_id = "beh-2"
     players_result = MagicMock()
     players_result.scalars.return_value.all.return_value = [player_1, player_2]
 
-    mock_db = AsyncMock()
-    mock_db.get.return_value = invite
+    # Llamada 3: Club del local (remitente de la invitación)
+    club_home_result = MagicMock()
+    club_home_result.scalar_one_or_none.return_value = MagicMock(id="club-home")
 
-    mock_db.execute.side_effect = [club_result, players_result]
+    # Llamada 4: Búsqueda de stats y comportamiento de los titulares visitantes
+    away_starters_result = MagicMock()
+    away_starters_result.scalars.return_value.all.return_value = [player_1]
 
-    result = await resolve_friendly(mock_db, "inv-1", data, current_user)
+    # Pasamos los 4 resultados en el orden exacto en que se ejecutan
+    mock_db.execute.side_effect = [
+        club_away_result,
+        players_result,
+        club_home_result,
+        away_starters_result,
+    ]
 
-    assert result.id == "inv-1"
-    assert result.status == "accepted"
-    assert result.sender_id == "u1"
-    assert result.opponent_id == "u2"
-    assert invite.status == FriendlyStatus.ACCEPTED
+    result = await resolve_friendly(mock_db, invite.id, data, current_user)
+
+    assert result.id == invite.id
+    assert result.status == FriendlyStatus.ACCEPTED
+    assert result.sender_id == invite.sender_id
+    assert result.opponent_id == invite.opponent_id
     mock_db.commit.assert_awaited_once()
     mock_db.refresh.assert_awaited_once_with(invite)
+    mock_create_match.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------------
@@ -1400,23 +1443,34 @@ async def test_resolve_friendly_accepted_user_without_club():
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_resolve_friendly_rejected():
-    current_user = MagicMock(id="u2")
+    current_user = MagicMock(id=str(uuid.uuid4()))
     data = ResolveFriendlyRequest(status="rejected")
-    invite = MagicMock(id="inv-1", sender_id="u1", opponent_id="u2", status=FriendlyStatus.PENDING)
+
+    invite_id = str(uuid.uuid4())
+    sender_id = str(uuid.uuid4())
+
+    # Declaramos las propiedades usando primitivas en vez de MagicMocks internos
+    # para evitar que Pydantic truene al validar tipos como UUID.
+    invite = MagicMock()
+    invite.id = invite_id
+    invite.sender_id = sender_id
+    invite.opponent_id = current_user.id
+    invite.status = FriendlyStatus.PENDING
+    invite.match_id = None
 
     mock_db = AsyncMock()
     mock_db.get.return_value = invite
 
-    result = await resolve_friendly(mock_db, "inv-1", data, current_user)
+    result = await resolve_friendly(mock_db, invite_id, data, current_user)
 
-    assert result.id == "inv-1"
-    assert result.status == "rejected"
-    assert result.sender_id == "u1"
-    assert result.opponent_id == "u2"
+    assert result.id == invite_id
+    assert result.status == FriendlyStatus.REJECTED
+    assert result.sender_id == sender_id
+    assert result.opponent_id == current_user.id
     assert invite.status == FriendlyStatus.REJECTED
+
     mock_db.commit.assert_awaited_once()
     mock_db.refresh.assert_awaited_once_with(invite)
-    # al rechazar no se busca club ni jugadores
     mock_db.execute.assert_not_called()
 
 

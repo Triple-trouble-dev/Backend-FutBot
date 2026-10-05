@@ -23,6 +23,7 @@ class InboxItem(BaseModel):
     recipient: SimpleUser
     status: FriendlyStatus
     created_at: datetime
+    match_id: str | None = None
 
 
 class PaginatedInboxResponse(BaseModel):

@@ -15,6 +15,30 @@ from futbot_server.models.user import User
 from futbot_server.schemas.lineup import LineupResponse, LineupUpdate
 
 
+def get_starting_position(team: str, order: int) -> list[float]:
+    """
+    Devuelve las coordenadas iniciales [X, Y] de un jugador
+    basado en si es local/visitante y su orden (1, 2 o 3).
+    Asume una cancha de 1000x600 donde el centro es [500, 300].
+    """
+    if team == "home":
+        # Local: defiende la izquierda (X menor a 500)
+        positions = {
+            1: [150.0, 300.0],  # Más atrasado (ej. Arquero/Líbero)
+            2: [350.0, 150.0],  # Medio arriba
+            3: [350.0, 450.0],  # Medio abajo
+        }
+    else:
+        # Visitante: defiende la derecha (X mayor a 500)
+        positions = {
+            1: [850.0, 300.0],
+            2: [650.0, 150.0],
+            3: [650.0, 450.0],
+        }
+
+    return positions.get(order, [500.0, 300.0])
+
+
 async def update_club_lineup_service(
     club_id: str,
     data: LineupUpdate,

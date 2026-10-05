@@ -31,8 +31,8 @@ async def create_match_service(db: AsyncSession, payload: MatchCreatePayload) ->
         away_club_id=payload.away_club_id,
         home_lineup_id=payload.home_lineup_id,
         away_lineup_id=payload.away_lineup_id,
-        home_score=None,
-        away_score=None,
+        home_score=0,
+        away_score=0,
     )
 
     db.add(new_match)

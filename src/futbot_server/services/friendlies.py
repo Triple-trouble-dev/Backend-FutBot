@@ -2,6 +2,7 @@ import math
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from futbot_server.core.exceptions import (
     BadRequestError,
@@ -12,7 +13,7 @@ from futbot_server.core.exceptions import (
 )
 from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.competition import Match
-from futbot_server.models.enums import FriendlyStatus, LineupRole
+from futbot_server.models.enums import FriendlyStatus, LineupRole, MatchType
 from futbot_server.models.player import Player
 from futbot_server.models.social import FriendlyInvite
 from futbot_server.models.user import User
@@ -29,6 +30,9 @@ from futbot_server.schemas.friendlies import (
     ResolveFriendlyRequest,
     ResolveFriendlyResponse,
 )
+from futbot_server.schemas.match import MatchCreatePayload
+from futbot_server.services.lineup import get_starting_position
+from futbot_server.services.match import create_match_service
 
 
 async def create_friendly_service(
@@ -344,7 +348,117 @@ async def resolve_friendly(
         club = await get_club(db, current_user.id)
         await validate_lineup(db, data.lineup, club)
 
+        sender_club = await get_club(db, invite.sender_id)
+
+        home_lineup = await db.get(
+            Lineup,
+            invite.sender_lineup_id,
+            options=[
+                selectinload(Lineup.lineup_players)
+                .selectinload(LineupPlayer.player)
+                .selectinload(Player.behavior)
+            ],
+        )
+
+        if not home_lineup:
+            raise NotFoundError("La alineación del oponente ya no existe")
+
+        # Persistir el lineup del visitante (away) en la base de datos
+        away_lineup = Lineup(positions=data.lineup.formation)
+        db.add(away_lineup)
+        await db.flush()
+
+        for starter in data.lineup.starters:
+            db.add(
+                LineupPlayer(
+                    lineup_id=away_lineup.id,
+                    player_id=starter.id,
+                    role=LineupRole.STARTER,
+                    order=starter.order,
+                )
+            )
+
+        for order, sub_id in enumerate(data.lineup.substitutes, start=1):
+            db.add(
+                LineupPlayer(
+                    lineup_id=away_lineup.id,
+                    player_id=sub_id,
+                    role=LineupRole.SUBSTITUTE,
+                    order=order,
+                )
+            )
+
+        await db.flush()
+
+        # 4. Consultar los stats y comportamientos de los titulares AWAY
+        away_starter_ids = [s.id for s in data.lineup.starters]
+        away_players_result = await db.execute(
+            select(Player)
+            .options(selectinload(Player.behavior))
+            .where(Player.id.in_(away_starter_ids))
+        )
+        away_players = away_players_result.scalars().all()
+
+        # Mapeamos rápido los orders que vinieron en el request
+        away_order_map = {s.id: s.order for s in data.lineup.starters}
+
+        # 5. POBLAR PLAYERS Y SCRIPTS
+        players_dict = {}
+        scripts_dict = {}
+
+        # -- Poblar Home --
+        for lp in home_lineup.lineup_players:
+            if lp.role == LineupRole.STARTER:
+                player_id = str(lp.player.id)
+                players_dict[player_id] = {
+                    "team": "home",
+                    "position": get_starting_position("home", lp.order),
+                    "cooldown": 0,
+                    "pacss": {
+                        "speed": lp.player.speed,
+                        "control": lp.player.control,
+                        "power": lp.player.power,
+                        "agility": lp.player.agility,
+                        "strength": lp.player.strength,
+                    },
+                }
+                scripts_dict[player_id] = lp.player.behavior.code if lp.player.behavior else ""
+
+        # -- Poblar Away --
+        for p in away_players:
+            player_id = str(p.id)
+            order = away_order_map[player_id]
+            players_dict[player_id] = {
+                "team": "away",
+                "position": get_starting_position("away", order),
+                "cooldown": 0,
+                "pacss": {
+                    "speed": p.speed,
+                    "control": p.control,
+                    "power": p.power,
+                    "agility": p.agility,
+                    "strength": p.strength,
+                },
+            }
+            scripts_dict[player_id] = p.behavior.code if p.behavior else ""
+
+        payload = MatchCreatePayload(
+            players=players_dict,
+            scripts=scripts_dict,
+            duration=300,
+            type=MatchType.FRIENDLY,
+            league_id=None,
+            round=None,
+            home_club_id=str(sender_club.id),
+            away_club_id=str(club.id),
+            home_lineup_id=str(invite.sender_lineup_id),
+            away_lineup_id=str(away_lineup.id),
+        )
+
+        match_id = await create_match_service(db, payload)
+
         invite.status = FriendlyStatus.ACCEPTED
+        invite.match_id = match_id
     else:
         invite.status = FriendlyStatus.REJECTED
 
@@ -355,6 +469,7 @@ async def resolve_friendly(
         status=invite.status,
         sender_id=invite.sender_id,
         opponent_id=invite.opponent_id,
+        match_id=invite.match_id,
     )
 
     return friendly_response
