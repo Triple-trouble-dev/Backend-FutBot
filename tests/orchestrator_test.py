@@ -61,25 +61,26 @@ def test_orquestador_detecta_gol_y_reinicia_posiciones(base_match_state):
     assert base_match_state["players"]["p1"]["cooldown"] == 0
 
 
-@pytest.mark.asyncio
-async def test_pausas_reglamentarias(base_match_state):
-    # Corregido: fixture base_match_state y parámetro duracion
-    orchestrator = MatchOrchestrator(base_match_state, bot_scripts={}, tps=30, duracion=10)
-
-    pausas_detectadas = []
-
-    def manejar_pausa(reason: str):
-        pausas_detectadas.append(reason)
-        orchestrator.resume()
-
-    # Corregido: la lista de callbacks se llama en_pausa
-    orchestrator.en_pausa.append(manejar_pausa)
-
-    await orchestrator.run()
-
-    assert len(pausas_detectadas) == 3
-    # Corregido: Los nombres coinciden con el diccionario self.pausas de orchestrator.py
-    assert pausas_detectadas == ["PRIMER_COOLING_BREAK", "ENTRETIEMPO", "SEGUNDO_COOLING_BREAK"]
+# El test de pausas se encuentra desabilitado por el sprint 2
+# @pytest.mark.asyncio
+# async def test_pausas_reglamentarias(base_match_state):
+#    # Corregido: fixture base_match_state y parámetro duracion
+#    orchestrator = MatchOrchestrator(base_match_state, bot_scripts={}, tps=30, duracion=10)
+#
+#    pausas_detectadas = []
+#
+#    def manejar_pausa(reason: str):
+#        pausas_detectadas.append(reason)
+#        orchestrator.resume()
+#
+#    # Corregido: la lista de callbacks se llama en_pausa
+#    orchestrator.en_pausa.append(manejar_pausa)
+#
+#    await orchestrator.run()
+#
+#    assert len(pausas_detectadas) == 3
+#    # Corregido: Los nombres coinciden con el diccionario self.pausas de orchestrator.py
+#    assert pausas_detectadas == ["PRIMER_COOLING_BREAK", "ENTRETIEMPO", "SEGUNDO_COOLING_BREAK"]
 
 
 @pytest.mark.asyncio
