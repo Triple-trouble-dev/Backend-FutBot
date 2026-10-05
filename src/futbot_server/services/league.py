@@ -1,5 +1,6 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from futbot_server.core.exceptions import (
     BadRequestError,
@@ -15,6 +16,7 @@ from futbot_server.models.user import User
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
     LeagueDetailResponse,
+    LeagueItemResponse,
     LeagueResponse,
     TeamDetailResponse,
 )
@@ -64,6 +66,63 @@ async def get_league_detail(
         host_club_id=league.host_club_id,
         teams=teams,
     )
+
+
+async def list_leagues(
+    db: AsyncSession,
+    q: str | None = None,
+    page: int | None = None,
+    page_size: int | None = None,
+) -> list[LeagueItemResponse]:
+    if page is not None and page < 1:
+        raise BadRequestError(message="page debe ser mayor o igual a 1")
+    if page_size is not None and page_size < 1:
+        raise BadRequestError(message="pageSize debe ser mayor o igual a 1")
+
+    leagues_query = (
+        select(League)
+        .options(selectinload(League.memberships))
+        .where(League.status.in_([LeagueStatus.PENDING, LeagueStatus.IN_PROGRESS]))
+        .order_by(League.created_at.desc(), League.id.asc())
+    )
+
+    leagues_result = await db.execute(leagues_query)
+    leagues = leagues_result.scalars().all()
+
+    if q and q.strip():
+        search_term = q.strip().lower()
+
+        filtered_leagues = []
+        for league in leagues:
+            if search_term in league.name.lower():
+                filtered_leagues.append(league)
+
+        leagues = filtered_leagues
+
+    # default is 10 by convention with the rest of the endpoints
+    if page_size is None:
+        page_size = 10
+
+    # return all items if page is not specified
+    if page is None:
+        paginated = leagues
+    else:
+        start = (page - 1) * page_size
+        paginated = leagues[start : start + page_size]
+
+    return [
+        LeagueItemResponse(
+            id=league.id,
+            name=league.name,
+            min_teams=league.min_teams,
+            max_teams=league.max_teams,
+            current_teams=len(league.memberships),
+            match_duration=league.match_duration,
+            is_private=league.is_private,
+            status=league.status,
+        )
+        for league in paginated
+    ]
 
 
 async def quit_league(

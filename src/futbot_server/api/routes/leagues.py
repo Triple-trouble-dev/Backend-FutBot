@@ -3,10 +3,36 @@ from fastapi import APIRouter, Depends, status
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
 from futbot_server.models.user import User
-from futbot_server.schemas.league import CreateLeagueRequest, LeagueDetailResponse, LeagueResponse
-from futbot_server.services.league import create_league, get_league_detail, quit_league
+from futbot_server.schemas.league import (
+    CreateLeagueRequest,
+    LeagueDetailResponse,
+    LeagueItemResponse,
+    LeagueResponse,
+)
+from futbot_server.services.league import (
+    create_league,
+    get_league_detail,
+    list_leagues,
+    quit_league,
+)
 
 router = APIRouter(prefix="/leagues", tags=["Ligas"])
+
+
+@router.get("", response_model=list[LeagueItemResponse], status_code=200)
+async def list_leagues_endpoint(
+    db: DbSessionDep,
+    q: str | None = None,
+    page: int | None = None,
+    pageSize: int | None = None,
+    current_user: User = Depends(get_current_user),
+) -> list[LeagueItemResponse]:
+    return await list_leagues(
+        db=db,
+        q=q,
+        page=page,
+        page_size=pageSize,
+    )
 
 
 @router.get("/{id}", response_model=LeagueDetailResponse, status_code=200)
