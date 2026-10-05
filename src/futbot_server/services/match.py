@@ -13,6 +13,7 @@ from futbot_server.models.competition import Match
 from futbot_server.models.enums import LineupRole, MatchStatus
 from futbot_server.models.player import Player
 from futbot_server.schemas.match import MatchCreatePayload, MatchGetPayload
+from futbot_server.services.inbox import mark_match_as_finished_service
 from futbot_server.services.sandbox.livematch import MatchController
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
@@ -31,8 +32,8 @@ async def create_match_service(db: AsyncSession, payload: MatchCreatePayload) ->
         away_club_id=payload.away_club_id,
         home_lineup_id=payload.home_lineup_id,
         away_lineup_id=payload.away_lineup_id,
-        home_score=None,
-        away_score=None,
+        home_score=0,
+        away_score=0,
     )
 
     db.add(new_match)
@@ -113,6 +114,8 @@ async def match_start_service(match_id: str, db: DbSessionDep) -> dict[str, str]
             final_match.away_score = orchestrator.state["score"]["away"]
             final_match.match_time = orchestrator.state["match_time"]
             await db.commit()
+
+            await mark_match_as_finished_service(db, match_id)
 
         del active_matches[match_id]
 

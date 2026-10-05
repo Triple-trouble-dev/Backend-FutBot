@@ -1,11 +1,11 @@
 from datetime import datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from futbot_server.core.dependecies import calculate_pagination
 from futbot_server.core.exceptions import BadRequestError
-from futbot_server.models import FriendlyInvite, FriendRequest, RequestStatus, User
+from futbot_server.models import FriendlyInvite, FriendlyStatus, FriendRequest, RequestStatus, User
 from futbot_server.schemas.inbox import InboxItem, InboxItemType, PaginatedInboxResponse, SimpleUser
 
 
@@ -80,6 +80,7 @@ async def list_inbox_service(
                 sender=users_by_id[invite.sender_id],
                 recipient=users_by_id[invite.opponent_id],
                 status=invite.status,
+                match_id=invite.match_id,
                 created_at=invite.created_at,
             )
         )
@@ -106,3 +107,13 @@ async def list_inbox_service(
     response = PaginatedInboxResponse(items=items, total_pages=calc.total_pages)
 
     return response
+
+
+async def mark_match_as_finished_service(db: AsyncSession, match_id: str) -> None:
+    stmt = (
+        update(FriendlyInvite)
+        .where(FriendlyInvite.match_id == match_id)
+        .values(status=FriendlyStatus.FINISHED)
+    )
+    await db.execute(stmt)
+    await db.commit()

@@ -29,11 +29,11 @@ class MatchOrchestrator:
         self.pausado = False
         self.terminado = False
 
-        # Pausas
-        self.pausas = {
-            self.ticks_totales // 4: "PRIMER_COOLING_BREAK",
-            self.ticks_totales // 2: "ENTRETIEMPO",
-            (self.ticks_totales * 3) // 4: "SEGUNDO_COOLING_BREAK",
+        # Pausas (Actualmente desabilitadas)
+        self.pausas: dict[Any, Any] = {
+            #    self.ticks_totales // 4: "PRIMER_COOLING_BREAK",
+            #    self.ticks_totales // 2: "ENTRETIEMPO",
+            #    (self.ticks_totales * 3) // 4: "SEGUNDO_COOLING_BREAK",
         }
 
         # Arcos

@@ -83,7 +83,7 @@ class LineupInput(BaseModel):
 class ResolveFriendlyRequest(BaseModel):
     # Literal obliga a que sea "accepted" o "rejected"; cualquier otra cosa da 422
     status: Literal["accepted", "rejected"]
-    lineup: LineupInput | None = None  # si no se manda lineup, se asume que es =None.
+    lineup: LineupInput | None = None  # si no se manda lineup, se asume que es = None.
 
     @model_validator(mode="after")
     def check_lineup_required_if_accepted(self) -> "ResolveFriendlyRequest":
@@ -97,3 +97,6 @@ class ResolveFriendlyResponse(BaseModel):
     status: Literal["accepted", "rejected"]
     sender_id: str
     opponent_id: str
+    match_id: str | None = (
+        None  # Si o si se devuelve el match id ya que ahora se genera cuando se acepta
+    )
