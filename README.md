@@ -103,39 +103,59 @@ El código fuente esta dentro de `src/futbot_server`, separando las rutas HTTP/W
 
 ```text
 futbot-server/
-├── .github/workflows/       # Pipelines de Integración Continua (GitHub Actions)
-├── alembic/                 # Configuración e historial de migraciones de la Base de Datos
-│   ├── versions/            # Scripts autogenerados de cada cambio de esquema en PostgreSQL
-│   └── env.py               # Configuración asíncrona de Alembic conectada a los modelos
-├── src/
-│   └── futbot_server/
-│       ├── api/             # Capa de presentación y transporte (HTTP REST y WebSockets)
-│       │   ├── router.py    # Enrutador central que agrupa todos los módulos
-│       │   └── routes/      # Un archivo por cada dominio del Contrato de API (auth, clubs, etc.)
-│       ├── core/            # Configuración transversal e infraestructura base
-│       │   ├── config.py        # Variables de entorno tipadas (Pydantic Settings)
-│       │   ├── database.py      # Motor asíncrono SQLAlchemy y dependencia DbSessionDep
-│       │   ├── dependencies.py  # Dependencias reutilizables (paginación, búsqueda, auth)
-│       │   ├── exceptions.py    # Excepciones de negocio y handler global de errores JSON
-|       |   ├── dependencies.py  # Obtiene el usuario validando tokens
-|       |   └── security.py      # Utils para manejo de tokens
-│       ├── models/          # Capa de persistencia (Tablas y relaciones SQLAlchemy 2.0)
-│       │   ├── base.py          # DeclarativeBase, convenciones de nombres y Mixins (UUID, Timestamps)
-│       │   ├── enums.py         # Enumeraciones de estados (Ligas, Partidos, Solicitudes)
-│       │   ├── user.py          # Modelo User
-│       │   ├── club.py          # Modelos Club, Player (con restricciones de las PACSS) y Behavior
-│       │   ├── competition.py   # Modelos League, LeagueMembership y Match
-│       │   └── social.py        # Modelos Friendship, FriendRequest y FriendlyInvite
-│       ├── schemas/         # Contratos de entrada/salida JSON (Modelos Pydantic)
-│       │   └── common.py        # Esquemas transversales (ErrorResponse, HealthResponse)
-│       ├── services/        # Capa de lógica de negocio, casos de uso y motor de simulación
-│       └── main.py          # Punto de entrada de la aplicación FastAPI
-├── tests/                   # Suite de pruebas unitarias y de integración (Pytest)
-├── .env.example             # Plantilla de variables de entorno
-├── alembic.ini              # Archivo de configuración raíz de Alembic
-├── docker-compose.yml       # Orquestación local (API + PostgreSQL + Redis)
-├── Dockerfile               # Definición de la imagen del servidor Backend
-└── pyproject.toml           # Dependencias del proyecto y configuración de Ruff y Mypy
+├── .github/workflows/           # Pipelines de Integración Continua (GitHub Actions)
+├── alembic/                     # Configuración e historial de migraciones de la Base de Datos
+│   ├── versions/                # Scripts autogenerados de cada cambio de esquema en PostgreSQL
+│   │   ├── e2802772e27a_initial_schema.py
+│   │   └── dcd6da1e2e2e_add_onboarding_status.py
+│   └── env.py                   # Configuración asíncrona de Alembic conectada a los modelos
+├── src/futbot_server/
+│       ├── api/                 # Capa de presentación y transporte (HTTP REST y WebSockets)
+│       │   ├── router.py        # Enrutador central que agrupa todos los módulos
+│       │   └── routes/          # Un archivo por cada dominio del Contrato de API
+│       │       ├── auth.py          # Registro, login, logout y cambio de contraseña
+│       │       ├── users.py         # Datos del usuario logueado (/users)
+│       │       ├── clubs.py         #  (/clubs)
+│       │       ├── players.py       # Jugadores y asignación de comportamientos (/players)
+│       │       ├── behaviors.py     # (/behaviors)
+│       │       ├── lineup.py        # (/clubs/{id}/lineup)
+│       │       ├── leagues.py       # (/leagues)
+│       │       ├── friends.py       # Solicitudes de amistad y lista de amigos (/friends)
+│       │       ├── friendlies.py    # Partidos amistosos (/friendlies)
+│       │       ├── inbox.py         # Notificaciones (solicitudes e invitaciones)
+│       │       ├── matches.py       # (/matches)
+│       │       └── ranking.py       # Ranking global
+│       ├── core/                # Configuración transversal e infraestructura base
+│       ├── models/              # Capa de persistencia (Tablas y relaciones SQLAlchemy 2.0)
+│       │   ├── base.py              # DeclarativeBase, convenciones de nombres y Mixins (UUID, Timestamps)
+│       │   ├── enums.py             # Enumeraciones de estados (Ligas, Partidos, Solicitudes)
+│       │   ├── user.py              # Modelo User
+│       │   ├── club.py              # Modelos Club, Lineup, LineupPlayer
+│       │   ├── competition.py       # Modelos League, LeagueMembership y Match
+│       │   └── social.py            # Modelos Friendship, FriendRequest y FriendlyInvite
+│       ├── schemas/             # Contratos de entrada/salida JSON (Modelos Pydantic)
+│       │   ├── common.py            # Esquemas transversales (ErrorResponse, HealthResponse)
+│       │   └── auth, users, club, players, behaviors, lineup, league, friends, friendlies, inbox, match
+│       ├── services/            # Capa de lógica de negocio y casos de uso (un módulo por dominio)
+│       │   ├── auth.py, users.py, club.py, players.py, behaviors.py, lineup.py
+│       │   ├── league.py, friends.py, friendlies.py, inbox.py, match.py
+│       │   └── sandbox/         # Motor de simulación y ejecución de comportamientos
+│       │       ├── context.py       # Contexto que ven los scripts (base de las primitivas)
+│       │       ├── evaluator.py     # Ejecución de los scripts de los jugadores en cada tick
+│       │       ├── engine.py        # Motor de físicas de la simulación
+│       │       ├── orchestrator.py  # Orquesta el partido en memoria (loop de ticks, pausas, cambios)
+│       │       ├── livematch.py     # Estado del partido en vivo
+│       │       └── README.md        # Formato de match_state
+│       └── main.py              # Punto de entrada de la aplicación FastAPI
+├── tests/                       # Pruebas unitarias y de integración (Pytest)
+│   ├── conftest.py              # Fixtures compartidas
+│   └── *_test.py                # Un archivo por dominio (auth, clubs, players, leagues, friendlies, matches_ws, engine, orchestrator...)
+├── .env.example                 # Plantilla de variables de entorno
+├── alembic.ini                  # Archivo de configuración raíz de Alembic
+├── docker-compose.yml           # Orquestación local (API + PostgreSQL + Redis)
+├── Dockerfile                   # Definición de la imagen del servidor Backend
+└── pyproject.toml               # Dependencias del proyecto y configuración de Ruff y Mypy
+
 ```
 ---
 
