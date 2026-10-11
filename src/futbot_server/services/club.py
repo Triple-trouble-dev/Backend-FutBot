@@ -3,7 +3,8 @@ from typing import BinaryIO
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from futbot_server.core.exceptions import ConflictError, ForbiddenError, NotFoundError
+from futbot_server.core.dependecies import get_club_for_owner
+from futbot_server.core.exceptions import ConflictError, NotFoundError
 from futbot_server.core.storage import upload_avatar
 from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.enums import LineupRole
@@ -18,17 +19,6 @@ from futbot_server.schemas.club import (
 
 
 # funcs aux --------------------------------
-async def get_club_for_owner(db: AsyncSession, club_id: str, current_user: User) -> Club:
-    club = await db.get(Club, club_id)
-    if club is None:
-        raise NotFoundError("Club no encontrado")
-
-    if current_user.id != club.owner_id:
-        raise ForbiddenError("No es el dueño del club")
-
-    return club
-
-
 async def check_unique_number_player(db: AsyncSession, club_id: str, player_number: int) -> bool:
     result = await db.execute(
         select(Player).where(Player.club_id == club_id).where(Player.number == player_number)

@@ -1,9 +1,7 @@
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from futbot_server.core.dependecies import calculate_pagination
-from futbot_server.core.exceptions import ForbiddenError, NotFoundError
-from futbot_server.models import Club
+from futbot_server.core.dependecies import calculate_pagination, get_club_from_user
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
@@ -12,23 +10,6 @@ from futbot_server.schemas.behaviors import (
     PaginatedBehaviorResponse,
     PaginationMeta,
 )
-
-
-async def get_club_for_owner(db: AsyncSession, club_id: str, current_user: User) -> Club:
-    club = await db.get(Club, club_id)
-    if club is None:
-        raise NotFoundError("Club no encontrado")
-
-    if current_user.id != club.owner_id:
-        raise ForbiddenError("No es el dueño del club")
-
-    return club
-
-
-async def get_club_from_user(db: AsyncSession, current_user: User) -> Club:
-    if current_user.club is None:
-        raise NotFoundError("Club no encontrado")
-    return current_user.club
 
 
 async def create_behavior(db: AsyncSession, data: BehaviorCreate, current_user: User) -> Behavior:
