@@ -8,9 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from futbot_server.core.database import get_db_session
-from futbot_server.core.exceptions import UnauthorizedError
+from futbot_server.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from futbot_server.core.security import decode_access_token
-from futbot_server.models import User
+from futbot_server.models import Club, User
 
 oauth_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
@@ -64,3 +64,20 @@ def calculate_pagination(page: int | None, page_size: int | None, total_items: i
         total_pages = 1
 
     return PageCalc(offset=offset, page_size=safe_page_size, total_pages=total_pages)
+
+
+async def get_club_for_owner(db: AsyncSession, club_id: str, current_user: User) -> Club:
+    club = await db.get(Club, club_id)
+    if club is None:
+        raise NotFoundError("Club no encontrado")
+
+    if current_user.id != club.owner_id:
+        raise ForbiddenError("No es el dueño del club")
+
+    return club
+
+
+async def get_club_from_user(db: AsyncSession, current_user: User) -> Club:
+    if current_user.club is None:
+        raise NotFoundError("Club no encontrado")
+    return current_user.club

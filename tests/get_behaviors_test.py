@@ -2,9 +2,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from futbot_server.core.dependecies import get_club_from_user
 from futbot_server.core.exceptions import NotFoundError
 from futbot_server.schemas.behaviors import PaginatedBehaviorResponse
-from futbot_server.services.behaviors import get_club_from_user, list_behaviors_service
+from futbot_server.services.behaviors import list_behaviors_service
 
 
 # ---------------------------------------------------------------------------------
