@@ -1,7 +1,7 @@
 import asyncio
 from typing import Any
 
-from fastapi import HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -86,14 +86,14 @@ async def match_stream_service(websocket: WebSocket, match_id: str) -> None:
 
 async def match_start_service(match_id: str, db: DbSessionDep) -> dict[str, str]:
     if match_id not in active_matches:
-        raise HTTPException(status_code=404, detail="Match not found")
+        raise NotFoundError(message="Match not found")
 
     orchestrator = active_matches[match_id]["orchestrator"]
     controller = active_matches[match_id]["controller"]
 
     db_match = await db.scalar(select(Match).where(Match.id == match_id))
     if not db_match:
-        raise HTTPException(status_code=404, detail="Match not found in database")
+        raise NotFoundError(message="Match not found in database")
 
     db_match.status = MatchStatus.IN_PROGRESS
     db_match.home_score = 0
