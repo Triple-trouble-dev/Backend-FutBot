@@ -34,6 +34,12 @@ def _make_mock_db(total_items: int, behaviors: list[Behavior]) -> AsyncMock:
     return mock_db
 
 
+def _club_result(club):
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = club
+    return result
+
+
 # Schema tests
 
 
@@ -160,11 +166,10 @@ async def test_create_behavior_returns_201_and_associates_behavior_with_authenti
     None
 ):
     user = User(id="u-1", username="test_user")
-    user.club = _mock_club("c-1", "u-1")
 
     mock_db = AsyncMock()
     # El servicio create_behavior busca 1 vez el Club
-    mock_db.get.return_value = _mock_club("c-1", "u-1")
+    mock_db.execute.return_value = _club_result(_mock_club("c-1", "u-1"))
 
     mock_db.add = MagicMock()
     mock_db.commit = AsyncMock()
