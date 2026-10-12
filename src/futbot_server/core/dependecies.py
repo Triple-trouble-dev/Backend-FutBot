@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import jwt
 from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -11,6 +12,9 @@ from futbot_server.core.database import get_db_session
 from futbot_server.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from futbot_server.core.security import decode_access_token
 from futbot_server.models import Club, User
+from futbot_server.models.club import LineupPlayer
+from futbot_server.models.enums import LineupRole
+from futbot_server.models.player import Player
 
 oauth_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
@@ -81,3 +85,24 @@ async def get_club_from_user(db: AsyncSession, current_user: User) -> Club:
     if current_user.club is None:
         raise NotFoundError("Club no encontrado")
     return current_user.club
+
+
+async def check_unique_number_player(db: AsyncSession, club_id: str, player_number: int) -> bool:
+    result = await db.execute(
+        select(Player).where(Player.club_id == club_id).where(Player.number == player_number)
+    )
+    existing_player = result.scalar_one_or_none()
+
+    return existing_player is None
+
+
+async def get_lineup_players(db: AsyncSession, club: Club, role: LineupRole) -> list[LineupPlayer]:
+
+    lineup = select(LineupPlayer).where(LineupPlayer.lineup_id == club.lineup_id)
+    filtered_lineup = lineup.where(LineupPlayer.role == role)
+
+    if role == LineupRole.STARTER:
+        filtered_lineup = filtered_lineup.order_by(LineupPlayer.order)
+
+    result = await db.execute(filtered_lineup)
+    return list(result.scalars().all())
