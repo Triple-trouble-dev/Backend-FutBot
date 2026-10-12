@@ -2,7 +2,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from futbot_server.core.dependecies import calculate_pagination
+from futbot_server.core.dependecies import calculate_pagination, get_club_from_user
 from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
@@ -24,7 +24,6 @@ from futbot_server.schemas.league import (
     LeagueResponse,
     TeamDetailResponse,
 )
-from futbot_server.services.behaviors import get_club_from_user
 from futbot_server.services.friendlies import validate_lineup
 
 
