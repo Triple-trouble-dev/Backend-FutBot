@@ -82,9 +82,11 @@ async def get_club_for_owner(db: AsyncSession, club_id: str, current_user: User)
 
 
 async def get_club_from_user(db: AsyncSession, current_user: User) -> Club:
-    if current_user.club is None:
+    result = await db.execute(select(Club).where(Club.owner_id == current_user.id))
+    club = result.scalar_one_or_none()
+    if club is None:
         raise NotFoundError("Club no encontrado")
-    return current_user.club
+    return club
 
 
 async def check_unique_number_player(db: AsyncSession, club_id: str, player_number: int) -> bool:
