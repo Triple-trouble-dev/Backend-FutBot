@@ -396,7 +396,7 @@ async def change_league_lineup_service(
 
     enrolled_club_ids = get_clubs_ids.scalars().all()
     if club.id not in enrolled_club_ids:
-        raise ConflictError(message="El club ya está inscripto")
+        raise ConflictError(message="El club no está inscripto")
 
     # Verificamos que el lineup es correcto
     await validate_lineup(db, lineup, club)
