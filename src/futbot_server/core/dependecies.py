@@ -9,12 +9,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from futbot_server.core.database import get_db_session
-from futbot_server.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
+from futbot_server.core.exceptions import (
+    ForbiddenError,
+    NotFoundError,
+    UnauthorizedError,
+    ValidationError,
+)
 from futbot_server.core.security import decode_access_token
 from futbot_server.models import Club, User
 from futbot_server.models.club import LineupPlayer
 from futbot_server.models.enums import LineupRole
 from futbot_server.models.player import Player
+from futbot_server.schemas.lineup import LineupSchema
 
 oauth_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
@@ -87,6 +93,44 @@ async def get_club_from_user(db: AsyncSession, current_user: User) -> Club:
     if club is None:
         raise NotFoundError("Club no encontrado")
     return club
+
+
+async def validate_lineup(db: AsyncSession, lineup: LineupSchema, club: Club) -> None:
+    if len(lineup.starters) != 3 or len(lineup.substitutes) != 3:
+        raise ValidationError(
+            message="La alineación debe tener exactamente 3 titulares y 3 suplentes"
+        )
+
+    if {s.order for s in lineup.starters} != {1, 2, 3}:
+        raise ValidationError(message="El orden de los titulares debe ser 1, 2 y 3")
+
+    all_ids_players = [s.id for s in lineup.starters] + lineup.substitutes
+
+    # con set los duplicados desaparecen
+    # no deberia pasar pero por si las moscas
+    if len(all_ids_players) != len(set(all_ids_players)):
+        raise ValidationError("Hay jugadores repetidos en la alineación")
+
+    result = await db.execute(
+        select(Player).where(
+            Player.id.in_(all_ids_players), Player.club_id == club.id, Player.is_active
+        )
+    )
+    players = result.scalars().all()
+
+    if len(players) != len(all_ids_players):
+        raise ValidationError(
+            "Algunos jugadores de la alineación no existen o no pertenecen a tu club"
+        )
+
+    for player in players:
+        if player.behavior_id is None:
+            raise ValidationError(
+                message=f"El jugador '{player.name}' no tiene un comportamiento asignado"
+            )
+
+
+# ------
 
 
 async def check_unique_number_player(db: AsyncSession, club_id: str, player_number: int) -> bool:

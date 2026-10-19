@@ -2,21 +2,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from futbot_server.core.dependecies import calculate_pagination, get_club_from_user
+from futbot_server.core.dependecies import calculate_pagination, get_club_from_user, validate_lineup
 from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
     NotFoundError,
     UnauthorizedError,
-    ValidationError,
 )
 from futbot_server.core.security import hash_password, verify_password
 from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.competition import League, LeagueMembership
 from futbot_server.models.enums import LeagueStatus, LineupRole
-from futbot_server.models.player import Player
 from futbot_server.models.user import User
-from futbot_server.schemas.friendlies import LineupInput
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
     LeagueDetailResponse,
@@ -24,7 +21,7 @@ from futbot_server.schemas.league import (
     LeagueResponse,
     TeamDetailResponse,
 )
-from futbot_server.services.friendlies import validate_lineup
+from futbot_server.schemas.lineup import LineupSchema
 
 
 async def get_league_detail(
@@ -163,7 +160,11 @@ async def quit_league(
 
 
 async def join_league_service(
-    db: AsyncSession, league_id: str, user: User, lineup: LineupInput, password: str | None = None
+    db: AsyncSession,
+    league_id: str,
+    user: User,
+    lineup: LineupSchema,
+    password: str | None = None,
 ) -> None:
 
     # Existe la liga
@@ -206,36 +207,7 @@ async def join_league_service(
         raise ConflictError(message="El club ya está inscripto")
 
     # el lineup es correcto
-    if len(lineup.starters) != 3 or len(lineup.substitutes) != 3:
-        raise ValidationError(
-            message="La alineación debe tener exactamente 3 titulares y 3 suplentes"
-        )
-
-    if {s.order for s in lineup.starters} != {1, 2, 3}:
-        raise ValidationError(message="El orden de los titulares debe ser 1, 2 y 3")
-
-    starter_ids = [s.id for s in lineup.starters]
-    all_player_ids = set(starter_ids + lineup.substitutes)
-    if len(all_player_ids) != 6:
-        raise ValidationError(message="Los jugadores no pueden repetirse en la alineación")
-
-    players_query = select(Player).where(
-        Player.id.in_(all_player_ids),
-        Player.club_id == club.id,
-        Player.is_active,
-    )
-    players = (await db.execute(players_query)).scalars().all()
-
-    if len(players) != 6:
-        raise ValidationError(
-            message="Uno o más jugadores no pertenecen a tu club o están inactivos"
-        )
-
-    for player in players:
-        if player.behavior_id is None:
-            raise ValidationError(
-                message=f"El jugador '{player.name}' no tiene un comportamiento asignado"
-            )
+    await validate_lineup(db, lineup, club)
 
     # persistir
 

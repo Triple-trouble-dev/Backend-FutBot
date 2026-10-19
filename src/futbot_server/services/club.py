@@ -16,10 +16,9 @@ from futbot_server.models.player import Player
 from futbot_server.models.user import User
 from futbot_server.schemas.club import (
     ClubCreate,
-    GetLineupResponse,
-    LineupStarterResponse,
     PlayerCreateRequest,
 )
+from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
 
 
 async def create_player(
@@ -83,7 +82,7 @@ async def create_club_service(
     return club
 
 
-async def get_lineup(db: AsyncSession, club_id: str, current_user: User) -> GetLineupResponse:
+async def get_lineup(db: AsyncSession, club_id: str, current_user: User) -> LineupSchema:
     club = await get_club_for_owner(db, club_id, current_user)
     lineup = await db.get(Lineup, club.lineup_id)
 
@@ -96,10 +95,10 @@ async def get_lineup(db: AsyncSession, club_id: str, current_user: User) -> GetL
     list_starters = await get_lineup_players(db, club, LineupRole.STARTER)
 
     starters_l = [
-        LineupStarterResponse(id=player.player_id, order=player.order) for player in list_starters
+        StarterPlayerSchema(id=player.player_id, order=player.order) for player in list_starters
     ]
     substitutes_l = []
 
     for lineup_player in list_substitutes:
         substitutes_l.append(lineup_player.player_id)
-    return GetLineupResponse(formation=formation_l, starters=starters_l, substitutes=substitutes_l)
+    return LineupSchema(formation=formation_l, starters=starters_l, substitutes=substitutes_l)

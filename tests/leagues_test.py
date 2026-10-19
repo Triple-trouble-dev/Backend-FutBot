@@ -25,13 +25,13 @@ from futbot_server.models.club import Club
 from futbot_server.models.competition import League, LeagueMembership
 from futbot_server.models.enums import LeagueStatus
 from futbot_server.models.user import User
-from futbot_server.schemas.friendlies import LineupInput, LineupStarterInput
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
     LeagueDetailResponse,
     LeagueResponse,
     TeamDetailResponse,
 )
+from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
 from futbot_server.services.league import (
     check_league_name,
     create_league,
@@ -143,11 +143,11 @@ def _make_join_lineup(
     starter_ids: tuple[str, ...] = ("p1", "p2", "p3"),
     orders: tuple[int, ...] = (1, 2, 3),
     substitutes: tuple[str, ...] = ("p4", "p5", "p6"),
-) -> LineupInput:
-    return LineupInput(
+) -> LineupSchema:
+    return LineupSchema(
         formation="1-1-1",
         starters=[
-            LineupStarterInput(id=pid, order=order)
+            StarterPlayerSchema(id=pid, order=order)
             for pid, order in zip(starter_ids, orders, strict=True)
         ],
         substitutes=list(substitutes),
@@ -819,7 +819,7 @@ async def check_league_name_no_unique():
         (_make_join_lineup(), _make_join_players(without_behavior=3)),  # sin comportamiento
     ],
 )
-async def test_join_league_invalid_lineup_422(lineup: LineupInput, players: list[Player]) -> None:
+async def test_join_league_invalid_lineup_422(lineup: LineupSchema, players: list[Player]) -> None:
     league = _make_sample_league()
     db = _make_join_db(league, players=players)
 
@@ -882,9 +882,9 @@ async def create_league_success():
         match_duration=180,
         is_private=False,
         password=None,
-        lineup=LineupInput(
+        lineup=LineupSchema(
             formation="1-1-1",
-            starters=[LineupStarterInput(id="p1", order=1)],
+            starters=[StarterPlayerSchema(id="p1", order=1)],
             substitutes=["p2"],
         ),
     )
@@ -907,9 +907,9 @@ async def create_league_without_club():
         match_duration=180,
         is_private=False,
         password=None,
-        lineup=LineupInput(
+        lineup=LineupSchema(
             formation="1-1-1",
-            starters=[LineupStarterInput(id="p1", order=1)],
+            starters=[StarterPlayerSchema(id="p1", order=1)],
             substitutes=["p2"],
         ),
     )
@@ -937,9 +937,9 @@ async def create_league_name_already_taken():
         match_duration=180,
         is_private=False,
         password=None,
-        lineup=LineupInput(
+        lineup=LineupSchema(
             formation="1-1-1",
-            starters=[LineupStarterInput(id="p1", order=1)],
+            starters=[StarterPlayerSchema(id="p1", order=1)],
             substitutes=["p2"],
         ),
     )
@@ -975,9 +975,9 @@ async def create_league_player_without_behavior():
         match_duration=180,
         is_private=False,
         password=None,
-        lineup=LineupInput(
+        lineup=LineupSchema(
             formation="1-1-1",
-            starters=[LineupStarterInput(id="p1", order=1)],
+            starters=[StarterPlayerSchema(id="p1", order=1)],
             substitutes=[],
         ),
     )
@@ -998,9 +998,9 @@ def create_league_max_lower_than_min():
             match_duration=180,
             is_private=False,
             password=None,
-            lineup=LineupInput(
+            lineup=LineupSchema(
                 formation="1-1-1",
-                starters=[LineupStarterInput(id="p1", order=1)],
+                starters=[StarterPlayerSchema(id="p1", order=1)],
                 substitutes=["p2"],
             ),
         )
@@ -1016,9 +1016,9 @@ def create_league_requires_password_if_private():
             match_duration=180,
             is_private=True,
             password=None,
-            lineup=LineupInput(
+            lineup=LineupSchema(
                 formation="1-1-1",
-                starters=[LineupStarterInput(id="p1", order=1)],
+                starters=[StarterPlayerSchema(id="p1", order=1)],
                 substitutes=["p2"],
             ),
         )
@@ -1033,9 +1033,9 @@ def create_league_private_with_password():
         match_duration=180,
         is_private=True,
         password="futbot123",
-        lineup=LineupInput(
+        lineup=LineupSchema(
             formation="1-1-1",
-            starters=[LineupStarterInput(id="p1", order=1)],
+            starters=[StarterPlayerSchema(id="p1", order=1)],
             substitutes=["p2"],
         ),
     )
