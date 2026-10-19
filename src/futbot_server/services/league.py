@@ -21,7 +21,7 @@ from futbot_server.schemas.league import (
     LeagueResponse,
     TeamDetailResponse,
 )
-from futbot_server.schemas.lineup import LineupSchema
+from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
 
 
 async def get_league_detail(
@@ -253,6 +253,68 @@ async def check_league_name(db: AsyncSession, name: str) -> None:
         raise ConflictError("El nombre de la liga ya está en uso")
 
 
+# Deuda tecnica: esto se usa varias veces y hay que usarlo
+async def check_league_existance(db: AsyncSession, league_id: str) -> League:
+    league = await db.get(League, league_id)
+    if league is None:
+        raise NotFoundError(message="La liga no existe")
+    return league
+
+
+async def get_league_membership(
+    db: AsyncSession,
+    league_id: str,
+    club_id: str,
+) -> LeagueMembership:
+    # Buscamos la membresía del club en la liga para obtener el lineup_id
+    membership_query = await db.execute(
+        select(LeagueMembership).where(
+            LeagueMembership.league_id == league_id,
+            LeagueMembership.club_id == club_id,
+        )
+    )
+    membership = membership_query.scalar_one_or_none()
+
+    if membership is None:
+        raise NotFoundError(message="El club no está participando en esta liga")
+
+    return membership
+
+
+async def get_club_league_lineup(
+    db: AsyncSession,
+    league_id: str,
+    club_id: str,
+) -> LineupSchema:
+
+    membership = await get_league_membership(db, league_id, club_id)
+    # Obtenemos la información base del lineup (para la formación)
+    lineup = await db.get(Lineup, membership.lineup_id)
+    if lineup is None:
+        raise NotFoundError(message="No se encontró la alineación registrada")
+
+    # Consultamos todos los jugadores asociados a este lineup ordenados por su posición
+    players_query = await db.execute(
+        select(LineupPlayer)
+        .where(LineupPlayer.lineup_id == membership.lineup_id)
+        .order_by(LineupPlayer.order.asc())
+    )
+    players = players_query.scalars().all()
+
+    # Separamos en titulares y suplentes para reconstruir el esquema
+    starters = []
+    substitutes = []
+
+    for player in players:
+        if player.role == LineupRole.STARTER:
+            starters.append(StarterPlayerSchema(id=player.player_id, order=player.order))
+        elif player.role == LineupRole.SUBSTITUTE:
+            substitutes.append(player.player_id)
+
+    # Retornamos el objeto validado con el esquema original
+    return LineupSchema(formation=lineup.positions, starters=starters, substitutes=substitutes)
+
+
 async def create_league(
     db: AsyncSession,
     data: CreateLeagueRequest,
@@ -312,3 +374,70 @@ async def create_league(
 
     await db.refresh(new_league)
     return LeagueResponse.model_validate(new_league)
+
+
+async def change_league_lineup_service(
+    league_id: str,
+    lineup: LineupSchema,
+    db: AsyncSession,
+    current_user: User,
+) -> None:
+
+    # Verifico que la liga exista y no haya terminado
+    league = await check_league_existance(db, league_id)
+    if league.status == LeagueStatus.FINISHED:
+        raise ConflictError(message="La liga ya termino")
+
+    # Busco el club del usuario y todos los inscriptos a la liga
+    club = await get_club_from_user(db, current_user)
+    get_clubs_ids = await db.execute(
+        select(LeagueMembership.club_id).where(LeagueMembership.league_id == league.id)
+    )
+
+    enrolled_club_ids = get_clubs_ids.scalars().all()
+    if club.id not in enrolled_club_ids:
+        raise ConflictError(message="El club ya está inscripto")
+
+    # Verificamos que el lineup es correcto
+    await validate_lineup(db, lineup, club)
+
+    # Obtenemos el lineup viejo y verificamos que el nuevo tenga los mismos players
+    old_lineup = await get_club_league_lineup(db, league_id, club.id)
+
+    lineup_players = set(starter.id for starter in lineup.starters).union(lineup.substitutes)
+    old_lineup_players = set(starter.id for starter in old_lineup.starters).union(
+        old_lineup.substitutes
+    )
+
+    if old_lineup_players != lineup_players:
+        raise ConflictError(message="Los jugadores no son los mismos entre alineaciones")
+
+    # Hago una copia del lineup para que no se modifique
+    new_lineup = Lineup(positions=lineup.formation)
+    db.add(new_lineup)
+    await db.flush()  # Para conseguir id (no confirma transaccion)
+
+    for starter in lineup.starters:
+        db.add(
+            LineupPlayer(
+                lineup_id=new_lineup.id,
+                player_id=starter.id,
+                role=LineupRole.STARTER,
+                order=starter.order,
+            )
+        )
+    for order, sub_id in enumerate(lineup.substitutes, start=1):
+        db.add(
+            LineupPlayer(
+                lineup_id=new_lineup.id,
+                player_id=sub_id,
+                role=LineupRole.SUBSTITUTE,
+                order=order,
+            )
+        )
+
+    # Modificamos el membership con el nuevo lineup
+    membership = await get_league_membership(db, league_id=league_id, club_id=club.id)
+    membership.lineup_id = new_lineup.id
+
+    await db.commit()
