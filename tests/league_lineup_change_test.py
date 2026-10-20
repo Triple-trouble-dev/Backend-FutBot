@@ -14,10 +14,10 @@ from futbot_server.core.exceptions import (
 from futbot_server.main import app
 from futbot_server.models.club import Club, Lineup
 from futbot_server.models.competition import League, LeagueMembership
-from futbot_server.models.enums import LeagueStatus
+from futbot_server.models.enums import LeagueStatus, LineupRole
 from futbot_server.models.user import User
 from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
-from futbot_server.services.league import change_league_lineup_service
+from futbot_server.services.league import change_league_lineup_service, get_club_league_lineup
 
 
 # Helpers
@@ -49,6 +49,79 @@ def _make_sample_lineup_schema() -> LineupSchema:
 # ---------------------------------------------------------------------------------
 # Tests de Service Layer
 # ---------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_get_club_league_lineup_success() -> None:
+    # 1. Preparación
+    mock_db = AsyncMock()
+
+    # Mock de la membresía
+    membership = MagicMock(lineup_id="lineup-1")
+    mock_membership_result = MagicMock()
+    mock_membership_result.scalar_one_or_none.return_value = membership
+
+    # Mock del lineup base
+    lineup = MagicMock(positions="1-1-1")
+    mock_db.get.return_value = lineup
+
+    # Mock de los jugadores
+    p1 = MagicMock(player_id="p1", role=LineupRole.STARTER, order=1)
+    p2 = MagicMock(player_id="p2", role=LineupRole.STARTER, order=2)
+    p3 = MagicMock(player_id="p3", role=LineupRole.STARTER, order=3)
+    p4 = MagicMock(player_id="s1", role=LineupRole.SUBSTITUTE, order=1)
+    p5 = MagicMock(player_id="s2", role=LineupRole.SUBSTITUTE, order=2)
+
+    mock_players_result = MagicMock()
+    mock_players_result.scalars.return_value.all.return_value = [p1, p2, p3, p4, p5]
+
+    # Configurar db.execute para que devuelva primero la membresía y luego los jugadores
+    mock_db.execute.side_effect = [mock_membership_result, mock_players_result]
+
+    # 2. Ejecución
+    result = await get_club_league_lineup(db=mock_db, league_id="league-1", club_id="club-1")
+
+    # 3. Verificaciones
+    assert isinstance(result, LineupSchema)
+    assert result.formation == "1-1-1"
+    assert len(result.starters) == 3
+    assert result.starters[0].id == "p1"
+    assert result.starters[0].order == 1
+    assert result.substitutes == ["s1", "s2"]
+
+
+@pytest.mark.asyncio
+async def test_get_club_league_lineup_membership_not_found() -> None:
+    mock_db = AsyncMock()
+
+    # Membresía no encontrada
+    mock_membership_result = MagicMock()
+    mock_membership_result.scalar_one_or_none.return_value = None
+    mock_db.execute.return_value = mock_membership_result
+
+    with pytest.raises(NotFoundError) as exc_info:
+        await get_club_league_lineup(db=mock_db, league_id="league-1", club_id="club-1")
+
+    assert "El club no está participando en esta liga" in str(exc_info.value.message)
+
+
+@pytest.mark.asyncio
+async def test_get_club_league_lineup_lineup_not_found() -> None:
+    mock_db = AsyncMock()
+
+    # Membresía encontrada
+    membership = MagicMock(lineup_id="lineup-1")
+    mock_membership_result = MagicMock()
+    mock_membership_result.scalar_one_or_none.return_value = membership
+    mock_db.execute.return_value = mock_membership_result
+
+    # Lineup no encontrado
+    mock_db.get.return_value = None
+
+    with pytest.raises(NotFoundError) as exc_info:
+        await get_club_league_lineup(db=mock_db, league_id="league-1", club_id="club-1")
+
+    assert "No se encontró la alineación registrada" in str(exc_info.value.message)
 
 
 @pytest.mark.asyncio
