@@ -16,6 +16,7 @@ from futbot_server.services.league import (
     join_league_service,
     list_leagues,
     quit_league,
+    start_league_as_host_service,
 )
 
 router = APIRouter(prefix="/leagues", tags=["Ligas"])
@@ -82,3 +83,13 @@ async def join_league_endpoint(
     current_user: User = Depends(get_current_user),
 ) -> None:
     await join_league_service(db, id, current_user, data.lineup, data.password)
+
+
+# --------------------------------------------
+@router.post("/leagues/{league_id}/start", status_code=200)
+async def start_league(
+    league_id: str,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await start_league_as_host_service(db, league_id, current_user)
