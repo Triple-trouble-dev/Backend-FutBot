@@ -1,7 +1,7 @@
 import asyncio
 from typing import Any
 
-from fastapi import HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -20,6 +20,75 @@ from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 active_matches: dict[str, dict[str, Any]] = {}
 
 
+# --------------------------------------------------------------------------
+def map_lineup(lineup: Lineup | None) -> dict[str, Any] | None:
+    if not lineup:
+        return None
+
+    return {
+        "formation": lineup.positions,  # Utilizamos positions en lugar de formation
+        "starters": [
+            {
+                "id": str(lp.player.id),
+                "name": lp.player.name,
+                "number": lp.player.number,
+                "order": lp.order,
+                "behavior": {
+                    "id": str(lp.player.behavior.id),
+                    "name": lp.player.behavior.name,
+                    "code": lp.player.behavior.code,
+                }
+                if lp.player.behavior
+                else None,
+            }
+            # Filtramos usando Enum LineupRole
+            for lp in lineup.lineup_players
+            if lp.role == LineupRole.STARTER
+        ],
+        "substitutes": [
+            {
+                "id": str(lp.player.id),
+                "name": lp.player.name,
+                "number": lp.player.number,
+                "behavior": {
+                    "id": str(lp.player.behavior.id),
+                    "name": lp.player.behavior.name,
+                    "code": lp.player.behavior.code,
+                }
+                if lp.player.behavior
+                else None,
+            }
+            # Filtramos los suplentes
+            for lp in lineup.lineup_players
+            if lp.role == LineupRole.SUBSTITUTE
+        ],
+    }
+
+
+# --------------------------------------------------------------------------
+# Tarea de fondo que corre el partido
+async def run_match_task(
+    match_id: str, db: DbSessionDep, orchestrator: MatchOrchestrator, controller: MatchController
+) -> None:
+    await orchestrator.run()
+
+    # Cuando el while loop de run() termina, enviamos el evento final
+    await controller.ws_manager.broadcast({"event": "match_end"})
+
+    final_match = await db.scalar(select(Match).where(Match.id == match_id))
+    if final_match:
+        final_match.status = MatchStatus.FINISHED
+        final_match.home_score = orchestrator.state["score"]["home"]
+        final_match.away_score = orchestrator.state["score"]["away"]
+        final_match.match_time = orchestrator.state["match_time"]
+        await db.commit()
+
+        await mark_match_as_finished_service(db, match_id)
+
+    del active_matches[match_id]
+
+
+# --------------------------------------------------------------------------
 async def create_match_service(db: AsyncSession, payload: MatchCreatePayload) -> str:
     new_match = Match(
         league_id=payload.league_id,
@@ -86,40 +155,21 @@ async def match_stream_service(websocket: WebSocket, match_id: str) -> None:
 
 async def match_start_service(match_id: str, db: DbSessionDep) -> dict[str, str]:
     if match_id not in active_matches:
-        raise HTTPException(status_code=404, detail="Match not found")
+        raise NotFoundError(message="Match not found")
 
     orchestrator = active_matches[match_id]["orchestrator"]
     controller = active_matches[match_id]["controller"]
 
     db_match = await db.scalar(select(Match).where(Match.id == match_id))
     if not db_match:
-        raise HTTPException(status_code=404, detail="Match not found in database")
+        raise NotFoundError(message="Match not found in database")
 
     db_match.status = MatchStatus.IN_PROGRESS
     db_match.home_score = 0
     db_match.away_score = 0
     await db.commit()
 
-    # Tarea de fondo que corre el partido
-    async def run_match_task() -> None:
-        await orchestrator.run()
-
-        # Cuando el while loop de run() termina, enviamos el evento final
-        await controller.ws_manager.broadcast({"event": "match_end"})
-
-        final_match = await db.scalar(select(Match).where(Match.id == match_id))
-        if final_match:
-            final_match.status = MatchStatus.FINISHED
-            final_match.home_score = orchestrator.state["score"]["home"]
-            final_match.away_score = orchestrator.state["score"]["away"]
-            final_match.match_time = orchestrator.state["match_time"]
-            await db.commit()
-
-            await mark_match_as_finished_service(db, match_id)
-
-        del active_matches[match_id]
-
-    asyncio.create_task(run_match_task())
+    asyncio.create_task(run_match_task(match_id, db, orchestrator, controller))
     return {"status": "Match started"}
 
 
@@ -146,50 +196,6 @@ async def get_match_service(db: AsyncSession, match_id: str) -> MatchGetPayload:
 
     if match is None:
         raise NotFoundError("Partido no encontrado")
-
-    # Se deberia refactorizar en algun momento...
-    def map_lineup(lineup: Lineup | None) -> dict[str, Any] | None:
-        if not lineup:
-            return None
-
-        return {
-            "formation": lineup.positions,  # Utilizamos positions en lugar de formation
-            "starters": [
-                {
-                    "id": str(lp.player.id),
-                    "name": lp.player.name,
-                    "number": lp.player.number,
-                    "order": lp.order,
-                    "behavior": {
-                        "id": str(lp.player.behavior.id),
-                        "name": lp.player.behavior.name,
-                        "code": lp.player.behavior.code,
-                    }
-                    if lp.player.behavior
-                    else None,
-                }
-                # Filtramos usando Enum LineupRole
-                for lp in lineup.lineup_players
-                if lp.role == LineupRole.STARTER
-            ],
-            "substitutes": [
-                {
-                    "id": str(lp.player.id),
-                    "name": lp.player.name,
-                    "number": lp.player.number,
-                    "behavior": {
-                        "id": str(lp.player.behavior.id),
-                        "name": lp.player.behavior.name,
-                        "code": lp.player.behavior.code,
-                    }
-                    if lp.player.behavior
-                    else None,
-                }
-                # Filtramos los suplentes
-                for lp in lineup.lineup_players
-                if lp.role == LineupRole.SUBSTITUTE
-            ],
-        }
 
     return MatchGetPayload(
         id=str(match.id),

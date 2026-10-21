@@ -2,6 +2,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from futbot_server.core.dependecies import calculate_pagination, get_club_from_user
 from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
@@ -23,7 +24,6 @@ from futbot_server.schemas.league import (
     LeagueResponse,
     TeamDetailResponse,
 )
-from futbot_server.services.behaviors import get_club_from_user
 from futbot_server.services.friendlies import validate_lineup
 
 
@@ -102,16 +102,9 @@ async def list_leagues(
 
         leagues = filtered_leagues
 
-    # default is 10 by convention with the rest of the endpoints
-    if page_size is None:
-        page_size = 10
+    pagecalc = calculate_pagination(page, page_size, len(leagues))
 
-    # return all items if page is not specified
-    if page is None:
-        paginated = leagues
-    else:
-        start = (page - 1) * page_size
-        paginated = leagues[start : start + page_size]
+    paginated = leagues[pagecalc.offset : pagecalc.offset + pagecalc.page_size]
 
     return [
         LeagueItemResponse(
