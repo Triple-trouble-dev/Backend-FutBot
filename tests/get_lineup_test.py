@@ -4,7 +4,7 @@ import pytest
 
 from futbot_server.core.exceptions import ForbiddenError, NotFoundError
 from futbot_server.models.enums import LineupRole
-from futbot_server.schemas.club import GetLineupResponse
+from futbot_server.schemas.lineup import LineupSchema
 from futbot_server.services.club import get_lineup, get_lineup_players
 
 
@@ -79,7 +79,7 @@ async def test_get_lineup_success():
 
     result = await get_lineup(mock_db, "club-1", user)
 
-    assert isinstance(result, GetLineupResponse)
+    assert isinstance(result, LineupSchema)
     assert result.formation == "1-1-1"
 
     assert len(result.starters) == 3

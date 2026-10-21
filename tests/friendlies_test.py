@@ -25,11 +25,9 @@ from futbot_server.models.social import FriendlyInvite
 from futbot_server.models.user import User
 from futbot_server.schemas.friendlies import (
     FriendlyCreateRequest,
-    FriendlyStarter,
-    LineupInput,
-    LineupStarterInput,
     ResolveFriendlyRequest,
 )
+from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
 from futbot_server.services.friendlies import (
     create_friendly_service,
     friendly_list_service,
@@ -518,7 +516,7 @@ async def test_create_friendly_duplicate_players_in_lineup() -> None:
     with pytest.raises(ValidationError) as exc_info:
         await create_friendly_service(db=db, data=request_data, user=user)
 
-    assert "Los jugadores no pueden repetirse en la alineación" in str(exc_info.value)
+    assert "Hay jugadores repetidos en la alineación" in str(exc_info.value)
     db.commit.assert_not_called()
 
 
@@ -554,7 +552,9 @@ async def test_create_friendly_inactive_or_foreign_player() -> None:
     with pytest.raises(ValidationError) as exc_info:
         await create_friendly_service(db=db, data=request_data, user=user)
 
-    assert "no pertenecen a tu club o están inactivos" in str(exc_info.value)
+    assert "Algunos jugadores de la alineación no existen o no pertenecen a tu club" in str(
+        exc_info.value
+    )
     db.commit.assert_not_called()
 
 
@@ -601,10 +601,10 @@ async def test_create_friendly_player_without_behavior() -> None:
 def test_friendly_starter_order_range_validation() -> None:
     # order boundary checks (ge=1, le=3)
     with pytest.raises(PydanticValidationError):
-        FriendlyStarter(id="p1", order=0)
+        StarterPlayerSchema(id="p1", order=0)
 
     with pytest.raises(PydanticValidationError):
-        FriendlyStarter(id="p1", order=4)
+        StarterPlayerSchema(id="p1", order=4)
 
 
 # HTTP Route tests (POST /friendlies) with status codes
@@ -769,7 +769,7 @@ async def test_route_create_friendly_duplicate_players_422() -> None:
 
     assert status_code == 422
     assert body.get("error") == "VALIDATION_ERROR"
-    assert "Los jugadores no pueden repetirse en la alineación" in body.get("message", "")
+    assert "Hay jugadores repetidos en la alineación" in body.get("message", "")
 
 
 # ---------------------------------------------------------------------------------
@@ -804,7 +804,9 @@ async def test_route_create_friendly_inactive_or_foreign_player_422() -> None:
 
     assert status_code == 422
     assert body.get("error") == "VALIDATION_ERROR"
-    assert "no pertenecen a tu club o están inactivos" in body.get("message", "")
+    assert "Algunos jugadores de la alineación no existen o no pertenecen a tu club" in body.get(
+        "message", ""
+    )
 
 
 # ---------------------------------------------------------------------------------
@@ -1088,9 +1090,9 @@ async def test_list_friendlies_rival_club_not_found() -> None:
 
 
 def test_request_accepted_with_lineup_ok():
-    lineup = LineupInput(
+    lineup = LineupSchema(
         formation="1-1-1",
-        starters=[LineupStarterInput(id="p1", order=1)],
+        starters=[StarterPlayerSchema(id="p1", order=1)],
         substitutes=["p2"],
     )
 
@@ -1194,7 +1196,7 @@ async def test_get_club_not_found():
 @pytest.mark.asyncio
 async def test_validate_lineup_no_starters():
     club = MagicMock(id="club-1")
-    lineup = LineupInput(formation="1-1-1", starters=[], substitutes=["p2"])
+    lineup = LineupSchema(formation="1-1-1", starters=[], substitutes=["p2"])
 
     mock_db = AsyncMock()
 
@@ -1209,10 +1211,14 @@ async def test_validate_lineup_no_starters():
 async def test_validate_lineup_duplicated_players():
     # p1 es titular y también suplente
     club = MagicMock(id="club-1")
-    lineup = LineupInput(
+    lineup = LineupSchema(
         formation="1-1-1",
-        starters=[LineupStarterInput(id="p1", order=1)],
-        substitutes=["p1"],
+        starters=[
+            StarterPlayerSchema(id="p1", order=1),
+            StarterPlayerSchema(id="p2", order=2),
+            StarterPlayerSchema(id="p3", order=3),
+        ],
+        substitutes=["p1", "p5", "p6"],
     )
 
     mock_db = AsyncMock()
@@ -1227,9 +1233,9 @@ async def test_validate_lineup_duplicated_players():
 @pytest.mark.asyncio
 async def test_validate_lineup_some_players_not_exist():
     club = MagicMock(id="club-1")
-    lineup = LineupInput(
+    lineup = LineupSchema(
         formation="1-1-1",
-        starters=[LineupStarterInput(id="p1", order=1)],
+        starters=[StarterPlayerSchema(id="p1", order=1)],
         substitutes=["p2"],
     )
 
@@ -1250,9 +1256,9 @@ async def test_validate_lineup_some_players_not_exist():
 @pytest.mark.asyncio
 async def test_validate_lineup_player_from_another_club():
     club = MagicMock(id="club-1")
-    lineup = LineupInput(
+    lineup = LineupSchema(
         formation="1-1-1",
-        starters=[LineupStarterInput(id="p1", order=1)],
+        starters=[StarterPlayerSchema(id="p1", order=1)],
         substitutes=["p2"],
     )
 
@@ -1273,9 +1279,9 @@ async def test_validate_lineup_player_from_another_club():
 @pytest.mark.asyncio
 async def test_validate_lineup_player_without_behavior():
     club = MagicMock(id="club-1")
-    lineup = LineupInput(
+    lineup = LineupSchema(
         formation="1-1-1",
-        starters=[LineupStarterInput(id="p1", order=1)],
+        starters=[StarterPlayerSchema(id="p1", order=1)],
         substitutes=["p2"],
     )
 
@@ -1296,21 +1302,28 @@ async def test_validate_lineup_player_without_behavior():
 @pytest.mark.asyncio
 async def test_validate_lineup_success():
     club = MagicMock(id="club-1")
-    lineup = LineupInput(
+    lineup = LineupSchema(
         formation="1-1-1",
         starters=[
-            LineupStarterInput(id="p1", order=1),
-            LineupStarterInput(id="p2", order=2),
+            StarterPlayerSchema(id="p1", order=1),
+            StarterPlayerSchema(id="p2", order=2),
+            StarterPlayerSchema(id="p3", order=3),
         ],
-        substitutes=["p3"],
+        substitutes=["p4", "p5", "p6"],
     )
 
-    player_1 = MagicMock(id="p1", club_id="club-1", behavior_id="b1")
-    player_2 = MagicMock(id="p2", club_id="club-1", behavior_id="b2")
-    player_3 = MagicMock(id="p3", club_id="club-1", behavior_id="b3")
+    # Creo los 6 jugadores
+    players = [
+        MagicMock(
+            id=f"p{i}",
+            club_id="club-1",
+            behavior_id=f"b{i}",
+        )
+        for i in range(1, 7)
+    ]
 
     mock_result = MagicMock()
-    mock_result.scalars.return_value.all.return_value = [player_1, player_2, player_3]
+    mock_result.scalars.return_value.all.return_value = players
 
     mock_db = AsyncMock()
     mock_db.execute.return_value = mock_result
@@ -1343,10 +1356,14 @@ async def test_resolve_friendly_accepted(mock_create_match):
     mock_create_match.return_value = str(uuid.uuid4())
 
     current_user = MagicMock(id=str(uuid.uuid4()))
-    lineup = LineupInput(
+    lineup = LineupSchema(
         formation="1-1-1",
-        starters=[LineupStarterInput(id="p1", order=1)],
-        substitutes=["p2"],
+        starters=[
+            StarterPlayerSchema(id="p1", order=1),
+            StarterPlayerSchema(id="p2", order=2),
+            StarterPlayerSchema(id="p3", order=3),
+        ],
+        substitutes=["p4", "p5", "p6"],
     )
     data = ResolveFriendlyRequest(status="accepted", lineup=lineup)
 
@@ -1376,24 +1393,36 @@ async def test_resolve_friendly_accepted(mock_create_match):
     club_away_result = MagicMock()
     club_away_result.scalar_one_or_none.return_value = MagicMock(id="club-away")
 
-    # Llamada 2: Validación de la alineación visitante (busca p1 y p2)
-    player_1 = MagicMock(
-        id="p1", club_id="club-away", speed=5, control=5, power=5, agility=5, strength=5
-    )
-    player_1.behavior = MagicMock(code="away_script")
-    player_1.behavior_id = "beh-1"
-    player_2 = MagicMock(id="p2", club_id="club-away")
-    player_2.behavior_id = "beh-2"
+    # Llamada 2: Validación de la alineación visitante.
+    # La alineación contiene 6 jugadores.
+    away_players = []
+
+    # Creo 6 jugadores para ejecutar el test
+    for i in range(1, 7):
+        player = MagicMock(
+            id=f"p{i}",
+            club_id="club-away",
+            speed=5,
+            control=5,
+            power=5,
+            agility=5,
+            strength=5,
+            behavior_id=f"beh-{i}",
+        )
+        player.behavior = MagicMock(code=f"away_script_{i}")
+        away_players.append(player)
+
     players_result = MagicMock()
-    players_result.scalars.return_value.all.return_value = [player_1, player_2]
+    players_result.scalars.return_value.all.return_value = away_players
 
     # Llamada 3: Club del local (remitente de la invitación)
     club_home_result = MagicMock()
     club_home_result.scalar_one_or_none.return_value = MagicMock(id="club-home")
 
-    # Llamada 4: Búsqueda de stats y comportamiento de los titulares visitantes
+    # Llamada 4: Búsqueda de stats y comportamiento
+    # de los tres titulares visitantes.
     away_starters_result = MagicMock()
-    away_starters_result.scalars.return_value.all.return_value = [player_1]
+    away_starters_result.scalars.return_value.all.return_value = away_players[:3]
 
     # Pasamos los 4 resultados en el orden exacto en que se ejecutan
     mock_db.execute.side_effect = [
@@ -1418,9 +1447,9 @@ async def test_resolve_friendly_accepted(mock_create_match):
 @pytest.mark.asyncio
 async def test_resolve_friendly_accepted_user_without_club():
     current_user = MagicMock(id="u2")
-    lineup = LineupInput(
+    lineup = LineupSchema(
         formation="1-1-1",
-        starters=[LineupStarterInput(id="p1", order=1)],
+        starters=[StarterPlayerSchema(id="p1", order=1)],
         substitutes=[],
     )
     data = ResolveFriendlyRequest(status="accepted", lineup=lineup)
@@ -1478,9 +1507,9 @@ async def test_resolve_friendly_rejected():
 @pytest.mark.asyncio
 async def test_resolve_friendly_accepted_invalid_lineup():
     current_user = MagicMock(id="u2")
-    lineup = LineupInput(
+    lineup = LineupSchema(
         formation="1-1-1",
-        starters=[LineupStarterInput(id="p1", order=1)],
+        starters=[StarterPlayerSchema(id="p1", order=1)],
         substitutes=["p2"],
     )
     data = ResolveFriendlyRequest(status="accepted", lineup=lineup)

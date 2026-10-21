@@ -10,7 +10,9 @@ from futbot_server.schemas.league import (
     LeagueItemResponse,
     LeagueResponse,
 )
+from futbot_server.schemas.lineup import LineupSchema
 from futbot_server.services.league import (
+    change_league_lineup_service,
     create_league,
     get_league_detail,
     join_league_service,
@@ -93,3 +95,14 @@ async def start_league(
     current_user: User = Depends(get_current_user),
 ) -> None:
     await start_league_as_host_service(db, league_id, current_user)
+
+
+# --------------------------------------------
+@router.put("/{id}/lineup", status_code=status.HTTP_200_OK)
+async def change_league_lineup_endpoint(
+    id: str,
+    db: DbSessionDep,
+    data: LineupSchema,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await change_league_lineup_service(db=db, league_id=id, lineup=data, current_user=current_user)

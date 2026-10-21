@@ -12,7 +12,7 @@ from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.enums import LineupRole
 from futbot_server.models.player import Player
 from futbot_server.models.user import User
-from futbot_server.schemas.lineup import LineupResponse, LineupUpdate
+from futbot_server.schemas.lineup import LineupSchema
 
 
 def get_starting_position(team: str, order: int) -> list[float]:
@@ -41,10 +41,10 @@ def get_starting_position(team: str, order: int) -> list[float]:
 
 async def update_club_lineup_service(
     club_id: str,
-    data: LineupUpdate,
+    data: LineupSchema,
     db: AsyncSession,
     user: User,
-) -> LineupResponse:
+) -> LineupSchema:
     if not club_id:
         raise NotFoundError(message="ID club no encontrado")
 
@@ -115,7 +115,7 @@ async def update_club_lineup_service(
 
     await db.commit()
 
-    return LineupResponse(
+    return LineupSchema(
         formation=data.formation,
         starters=data.starters,
         substitutes=data.substitutes,

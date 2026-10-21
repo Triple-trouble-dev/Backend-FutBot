@@ -1,18 +1,13 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class StarterPlayerSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     id: str
     order: int = Field(..., ge=1, le=3, description="Orden del 1 al 3")
 
 
-class LineupUpdate(BaseModel):
+class LineupSchema(BaseModel):
     formation: str = Field(..., examples=["1-1-1"])
-    starters: list[StarterPlayerSchema]
-    substitutes: list[str]
-
-
-class LineupResponse(BaseModel):
-    formation: str
     starters: list[StarterPlayerSchema]
     substitutes: list[str]

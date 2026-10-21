@@ -1,7 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from futbot_server.models.enums import LeagueStatus
-from futbot_server.schemas.friendlies import LineupInput
+from futbot_server.schemas.lineup import LineupSchema
 
 
 class TeamDetailResponse(BaseModel):
@@ -25,7 +25,7 @@ class LeagueDetailResponse(BaseModel):
 
 class JoinLeagueRequest(BaseModel):
     password: str | None = None
-    lineup: LineupInput
+    lineup: LineupSchema
 
 
 class LeagueItemResponse(BaseModel):
@@ -49,7 +49,7 @@ class CreateLeagueRequest(BaseModel):
     match_duration: int = Field(gt=0)
     is_private: bool = False
     password: str | None = None
-    lineup: LineupInput
+    lineup: LineupSchema
 
     @model_validator(mode="after")
     def check_rules(self) -> "CreateLeagueRequest":
