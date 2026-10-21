@@ -3,14 +3,9 @@ from typing import BinaryIO
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from futbot_server.core.dependecies import (
-    check_unique_number_player,
-    get_club_for_owner,
-    get_lineup_players,
-)
-from futbot_server.core.exceptions import ConflictError, NotFoundError
+from futbot_server.core.exceptions import ConflictError, ForbiddenError, NotFoundError
 from futbot_server.core.storage import upload_avatar
-from futbot_server.models.club import Club, Lineup
+from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.enums import LineupRole
 from futbot_server.models.player import Player
 from futbot_server.models.user import User
@@ -20,6 +15,42 @@ from futbot_server.schemas.club import (
     LineupStarterResponse,
     PlayerCreateRequest,
 )
+
+
+# funcs aux --------------------------------
+async def get_club_for_owner(db: AsyncSession, club_id: str, current_user: User) -> Club:
+    club = await db.get(Club, club_id)
+    if club is None:
+        raise NotFoundError("Club no encontrado")
+
+    if current_user.id != club.owner_id:
+        raise ForbiddenError("No es el dueño del club")
+
+    return club
+
+
+async def check_unique_number_player(db: AsyncSession, club_id: str, player_number: int) -> bool:
+    result = await db.execute(
+        select(Player).where(Player.club_id == club_id).where(Player.number == player_number)
+    )
+    existing_player = result.scalar_one_or_none()
+
+    return existing_player is None
+
+
+async def get_lineup_players(db: AsyncSession, club: Club, role: LineupRole) -> list[LineupPlayer]:
+
+    lineup = select(LineupPlayer).where(LineupPlayer.lineup_id == club.lineup_id)
+    filtered_lineup = lineup.where(LineupPlayer.role == role)
+
+    if role == LineupRole.STARTER:
+        filtered_lineup = filtered_lineup.order_by(LineupPlayer.order)
+
+    result = await db.execute(filtered_lineup)
+    return list(result.scalars().all())
+
+
+# fin -------------------------------------
 
 
 async def create_player(

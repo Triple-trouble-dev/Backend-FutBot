@@ -1,8 +1,9 @@
+import math
+
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from futbot_server.core.dependecies import calculate_pagination
 from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
@@ -188,8 +189,16 @@ async def friendly_list_service(
 
     # Conteo y total_pages
     count = select(func.count()).select_from(FriendlyInvite).where(*filters)
-    pagecalc = calculate_pagination(page, pageSize, (await db.execute(count)).scalar_one())
-    total_pages = pagecalc.total_pages
+    total_items = (await db.execute(count)).scalar_one()
+    if page is not None:
+        pageSize = pageSize or 10
+        stmt = stmt.offset((page - 1) * pageSize).limit(pageSize)
+        total_pages = math.ceil(total_items / pageSize)
+    elif total_items > 0:
+        total_pages = 1
+    else:
+        total_pages = 0
+
     invites = (await db.execute(stmt)).scalars().all()
 
     # Traigo los clubs del rival

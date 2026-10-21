@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, Query
 
 from futbot_server.core.database import DbSessionDep
-from futbot_server.core.dependecies import get_club_for_owner, get_current_user
-from futbot_server.core.exceptions import NotFoundError
+from futbot_server.core.dependecies import get_current_user
+from futbot_server.core.exceptions import ForbiddenError, NotFoundError
+from futbot_server.models import Club
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
@@ -51,6 +52,8 @@ async def get_behavior(
     if not behavior:
         raise NotFoundError(message="El comportamiento no existe")
 
-    await get_club_for_owner(db=db, club_id=behavior.club_id, current_user=current_user)
+    club = await db.get(Club, behavior.club_id)
+    if not club or club.owner_id != current_user.id:
+        raise ForbiddenError(message="No tienes permiso para ver este comportamiento")
 
     return BehaviorResponse.model_validate(behavior)

@@ -998,7 +998,7 @@ async def test_list_friendlies_empty_returns_empty_list() -> None:
     )
 
     assert response.items == []
-    assert response.total_pages == 1
+    assert response.total_pages == 0
 
 
 @pytest.mark.asyncio
@@ -1032,7 +1032,7 @@ async def test_route_list_friendlies_with_filters_200(direction: str) -> None:
 
     assert status_code == 200
     assert body["items"] == []
-    assert body["totalPages"] == 1
+    assert body["totalPages"] == 0
 
 
 # Cubre los partidos terminados: el rival de local (i1) y el rival de visitante (i2)
