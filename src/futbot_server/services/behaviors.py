@@ -10,7 +10,11 @@ from futbot_server.core.dependecies import (
     calculate_pagination,
     get_club_from_user,
 )
-from futbot_server.core.exceptions import ConflictError, ValidationError
+from futbot_server.core.exceptions import (
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+)
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.competition import Match
 from futbot_server.models.enums import MatchStatus
@@ -18,6 +22,7 @@ from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
     BehaviorCreate,
     BehaviorResponseItem,
+    BehaviorUpdate,
     PaginatedBehaviorResponse,
     PaginationMeta,
 )
@@ -186,3 +191,16 @@ async def list_behaviors_service(
     )
 
     return PaginatedBehaviorResponse(data=items, meta=meta)
+
+
+async def update_behavior_service(
+    db: AsyncSession,
+    behavior_id: str,
+    data: BehaviorUpdate,
+    current_user: User,
+) -> None:
+
+    # El behavior existe (404)
+    behavior = await db.execute(select(Behavior).where(Behavior.id == behavior_id))
+    if behavior is None:
+        raise NotFoundError(message="El comportamiento que trata de editar no existe")
