@@ -83,7 +83,12 @@ def override_get_db():
 
         elif model.__name__ == "Behavior":
             behavior_mock = MagicMock()
-            behavior_mock.club_id = "00000000-0000-0000-0000-000000000001"
+            # Si el test pide el script ajeno, simulamos que es de otro club
+            if obj_id == "script_ajeno":
+                behavior_mock.club_id = "00000000-0000-0000-0000-000000000999"
+            else:
+                behavior_mock.club_id = "00000000-0000-0000-0000-000000000001"
+
             return behavior_mock
 
         return None
@@ -237,3 +242,69 @@ def test_substitute_player_respeta_pausa_y_limite(client: TestClient):
         assert controller.subs_count["home"] == 3
         assert "suplente_4" not in orchestrator.state["players"]
         assert "jugador_4" in orchestrator.state["players"]
+
+
+def test_change_behavior_rechaza_jugador_ajeno(client: TestClient):
+    """Verifica que no se puede cambiar el comportamiento de un bot que no está en la alineación."""
+    payload = get_base_payload()
+    res = client.post("/matches/create", json=payload)
+    match_id = res.json()["id"]
+
+    with client.websocket_connect(f"/matches/{match_id}/ws/watch") as ws:
+        ws.send_json(
+            {
+                "action": "change_behavior",
+                "bot_id": "jugador_rival",  # ID que no fue inyectado en la alineación HOME del mock
+                "script_id": "script_valido",
+                "new_script": "move(10, 10)",
+            }
+        )
+
+        response = ws.receive_json()
+        assert "error" in response
+        assert response["error"] == "El jugador no pertenece a tu equipo o alineación."
+
+
+def test_change_behavior_rechaza_script_ajeno(client: TestClient):
+    """Verifica que el script asignado debe pertenecer al club del usuario."""
+    payload = get_base_payload()
+    res = client.post("/matches/create", json=payload)
+    match_id = res.json()["id"]
+
+    with client.websocket_connect(f"/matches/{match_id}/ws/watch") as ws:
+        ws.send_json(
+            {
+                "action": "change_behavior",
+                "bot_id": "bot1",  # El bot sí es válido
+                "script_id": "script_ajeno",  # Este ID de script detonará
+                # el club_id distinto en el mock
+                "new_script": "move(10, 10)",
+            }
+        )
+
+        response = ws.receive_json()
+        assert "error" in response
+        assert response["error"] == "El script proporcionado no pertenece a tu club."
+
+
+def test_substitute_player_rechaza_jugador_ajeno(client: TestClient):
+    """Verifica que tanto el jugador que entra como el que sale
+    deben ser de la alineación autorizada."""
+    payload = get_base_payload()
+    res = client.post("/matches/create", json=payload)
+    match_id = res.json()["id"]
+
+    with client.websocket_connect(f"/matches/{match_id}/ws/watch") as ws:
+        ws.send_json(
+            {
+                "action": "substitute_player",
+                "team": "home",
+                "out_id": "jugador_1",  # Válido
+                "in_id": "jugador_rival",  # Inválido
+                "in_data": {"pacss": {}, "script": "pass"},
+            }
+        )
+
+        response = ws.receive_json()
+        assert "error" in response
+        assert response["error"] == "Los jugadores indicados para la sustitución no son válidos."
