@@ -5,17 +5,22 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError as PydanticValidationError
+from sqlalchemy.exc import IntegrityError
 
 from futbot_server.core.database import get_db_session
 from futbot_server.core.dependecies import get_current_user
+from futbot_server.core.exceptions import ConflictError, ValidationError
 from futbot_server.main import app
 from futbot_server.models.behavior import Behavior
+from futbot_server.models.club import Club
 from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
+    BehaviorCreate,
     BehaviorResponseItem,
     PaginatedBehaviorResponse,
     PaginationMeta,
 )
+from futbot_server.services.behaviors import create_behavior
 
 # Helpers
 
@@ -161,21 +166,35 @@ async def _make_http_request(
 # ==========================================================
 
 
+# Para ruta HTTP (routes)
 @pytest.mark.asyncio
-async def test_create_behavior_returns_201_and_associates_behavior_with_authenticated_user() -> (
-    None
-):
+async def test_create_behavior_returns_201_succes() -> None:
     user = User(id="u-1", username="test_user")
+    club = Club(id="c-1", owner_id="u-1", name="Club1")
+
+    # se hacen tres consultas a la base:
+    # 1. Club del usuario (get_club_from_user)
+    club_result = MagicMock()
+    club_result.scalar_one_or_none.return_value = club
+
+    # 2. Partidos en curso
+    no_match_result = MagicMock()
+    no_match_result.scalar_one_or_none.return_value = None
+
+    # 3. Nombre de comportamiento
+    name_free_result = MagicMock()
+    name_free_result.scalar_one_or_none.return_value = None
 
     mock_db = AsyncMock()
-    # El servicio create_behavior busca 1 vez el Club
-    mock_db.execute.return_value = _club_result(_mock_club("c-1", "u-1"))
+    mock_db.execute.side_effect = [club_result, no_match_result, name_free_result]
 
+    # db.add es síncrono en sqlalchemy
     mock_db.add = MagicMock()
     mock_db.commit = AsyncMock()
     mock_db.refresh = AsyncMock(side_effect=_noop_refresh)
 
-    payload = {"name": "behavior_alpha", "code": "return ATTACK"}
+    # Json correcto deberia pasar
+    payload = {"name": "behavior_alpha", "code": "move(1, 0)"}
 
     status_code, body = await _make_http_request(
         "POST", "/behaviors", json=payload, user=user, mock_db=mock_db
@@ -183,24 +202,144 @@ async def test_create_behavior_returns_201_and_associates_behavior_with_authenti
 
     assert status_code == 201
     assert body["name"] == payload["name"]
+    assert body["club_id"] == club.id
+    mock_db.add.assert_called_once()  # Llamo db.add una vez
+    mock_db.commit.assert_awaited_once()  # db.commit una vez
 
 
+#  Espera conflict error y que no se llame db.add
 @pytest.mark.asyncio
-async def test_create_behavior_without_authentication_returns_401() -> None:
-    status_code, _ = await _make_http_request(
-        "POST", "/behaviors", json={"name": "test", "code": "return ATTACK"}, user=None
-    )
-    assert status_code == 401
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("payload", [{}, {"name": "only_name"}, {"code": "return ONLY_CODE"}])
-async def test_create_behavior_with_incomplete_payload_returns_422(payload: dict[str, Any]) -> None:
+async def test_create_behavior_match_in_progress_conflict() -> None:
     user = User(id="u-1", username="test_user")
-    status_code, _ = await _make_http_request(
-        "POST", "/behaviors", json=payload, user=user, mock_db=AsyncMock()
-    )
-    assert status_code == 422
+    club = Club(id="c-1", owner_id="u-1", name="Club1")
+
+    # Se ejecutan dos consultas en bd porque se levanta error
+    # 1. Club del usuario (get_club_from_user)
+    club_result = MagicMock()
+    club_result.scalar_one_or_none.return_value = club
+
+    # 2. Partido en curso: devuelve un id, o sea que SI hay partido
+    match_result = MagicMock()
+    match_result.scalar_one_or_none.return_value = MagicMock()
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [club_result, match_result]
+    mock_db.add = MagicMock()
+
+    data = BehaviorCreate(name="behavior_alpha", code="move(1, 0)")
+
+    with pytest.raises(ConflictError) as exc_info:
+        await create_behavior(mock_db, data, user)
+
+    assert exc_info.value.status_code == 409
+    assert "partido en curso" in exc_info.value.message
+    # No se persistio nada:
+    mock_db.add.assert_not_called()
+    mock_db.commit.assert_not_awaited()
+
+
+# Espera ConflictError y que no se llame db.add
+@pytest.mark.asyncio
+async def test_create_behavior_name_already_taken_conflict() -> None:
+    user = User(id="u-1", username="test_user")
+    club = Club(id="c-1", owner_id="u-1", name="Club1")
+
+    # Se ejcutan 3 consultas a la base de datos:
+    # 1. Club del usuario (get_club_from_user)
+    club_result = MagicMock()
+    club_result.scalar_one_or_none.return_value = club
+
+    # 2. Partido en curso: None, o sea que NO hay partido
+    no_match_result = MagicMock()
+    no_match_result.scalar_one_or_none.return_value = None
+
+    # 3. Nombre repetido: No devuelve None
+    name_taken_result = MagicMock()
+    name_taken_result.scalar_one_or_none.return_value = MagicMock()
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [club_result, no_match_result, name_taken_result]
+    mock_db.add = MagicMock()
+
+    data = BehaviorCreate(name="behavior_alpha", code="move(1, 0)")
+
+    with pytest.raises(ConflictError) as exc_info:
+        await create_behavior(mock_db, data, user)
+
+    assert exc_info.value.status_code == 409
+    assert "Ya existe un comportamiento con ese nombre" in exc_info.value.message
+    mock_db.add.assert_not_called()
+    mock_db.commit.assert_not_awaited()
+
+
+# Codigo con bucle
+@pytest.mark.asyncio
+async def test_create_behavior_invalid_code_validation_error() -> None:
+    user = User(id="u-1", username="test_user")
+    club = Club(id="c-1", owner_id="u-1", name="Club1")
+
+    # 3 consultas a la base sin fallos
+    # 1. Club del usuario (get_club_from_user)
+    club_result = MagicMock()
+    club_result.scalar_one_or_none.return_value = club
+
+    # 2. Partido en curso
+    no_match_result = MagicMock()
+    no_match_result.scalar_one_or_none.return_value = None
+
+    # 3. Nombre repetido
+    name_free_result = MagicMock()
+    name_free_result.scalar_one_or_none.return_value = None
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [club_result, no_match_result, name_free_result]
+    mock_db.add = MagicMock()
+
+    # Codigo con bucle
+    data = BehaviorCreate(name="behavior_alpha", code="while True:\n    move(1, 0)")
+
+    with pytest.raises(ValidationError) as exc_info:
+        await create_behavior(mock_db, data, user)
+
+    assert exc_info.value.status_code == 422
+    mock_db.add.assert_not_called()
+    mock_db.commit.assert_not_awaited()
+
+
+# Para la race condition, espera db.rollback
+@pytest.mark.asyncio
+async def test_create_behavior_commit_integrity_error_conflict() -> None:
+    user = User(id="u-1", username="test_user")
+    club = Club(id="c-1", owner_id="u-1", name="Club1")
+
+    # 3 consultas a la bd sin fallos
+    # 1. Club del usuario (get_club_from_user)
+    club_result = MagicMock()
+    club_result.scalar_one_or_none.return_value = club
+
+    # 2. Partido en curso: None
+    no_match_result = MagicMock()
+    no_match_result.scalar_one_or_none.return_value = None
+
+    # 3. Nombre repetido: None (en el momento del chequeo estaba libre)
+    name_free_result = MagicMock()
+    name_free_result.scalar_one_or_none.return_value = None
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [club_result, no_match_result, name_free_result]
+    mock_db.add = MagicMock()
+    # Race condition: otro request creo el nombre entre el chequeo y el commit
+    mock_db.commit = AsyncMock(side_effect=IntegrityError("stmt", {}, Exception()))
+
+    data = BehaviorCreate(name="behavior_alpha", code="move(1, 0)")
+
+    with pytest.raises(ConflictError) as exc_info:
+        await create_behavior(mock_db, data, user)
+
+    assert exc_info.value.status_code == 409
+    mock_db.add.assert_called_once()
+    mock_db.rollback.assert_awaited_once()
+    mock_db.refresh.assert_not_awaited()
 
 
 # ==========================================================

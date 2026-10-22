@@ -1,8 +1,19 @@
-from sqlalchemy import func, select
+import ast
+from types import CodeType
+
+from restricted.core import Restrictor
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from futbot_server.core.dependecies import calculate_pagination, get_club_from_user
+from futbot_server.core.dependecies import (
+    calculate_pagination,
+    get_club_from_user,
+)
+from futbot_server.core.exceptions import ConflictError, ValidationError
 from futbot_server.models.behavior import Behavior
+from futbot_server.models.competition import Match
+from futbot_server.models.enums import MatchStatus
 from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
     BehaviorCreate,
@@ -11,21 +22,116 @@ from futbot_server.schemas.behaviors import (
     PaginationMeta,
 )
 
+# -----------------------------------
+# AUXILIARES
+# ---------- Validar codigo para nuevo comportamiento ---------------- #
+
+SAFE_BUILTINS_WHITELIST = [
+    "min",
+    "max",
+    "len",
+    "abs",
+    "round",
+    "int",
+    "float",
+    "bool",
+    "list",
+    "dict",
+    "set",
+    "tuple",
+]
+
+
+class CheckNoLoop(ast.NodeVisitor):
+    def visit_For(self, node: ast.For) -> None:
+        raise SyntaxError(
+            "No se permiten bucles dentro del código. El script se evalúa una vez por tick."
+        )
+
+    def visit_While(self, node: ast.While) -> None:
+        raise SyntaxError(
+            "No se permiten bucles dentro del código. El script se evalúa una vez por tick."
+        )
+
+    def visit_AsyncFor(self, node: ast.AsyncFor) -> None:
+        raise SyntaxError(
+            "No se permiten bucles dentro del código. El script se evalúa una vez por tick."
+        )
+
+
+# Usa restrictor que ejecuta codigo de python con restricciones
+def _validate_behavior_code(code: str) -> CodeType:
+
+    # No necesitan Try porque el codigo de error sube solo
+    tree = ast.parse(code)
+    CheckNoLoop().visit(tree)
+
+    restrictor = Restrictor(whitelist=SAFE_BUILTINS_WHITELIST)
+
+    try:
+        validated_code = restrictor.restrict(code)
+        compiled_code = compile(validated_code, "<bot_script>", "exec")
+    except Exception:
+        print("[Sandbox] Código no permitido en bot")
+
+    # Devuelvo el codigo compilado para
+    #   1. Que salten los errores de compilacion
+    #   2. Reciclar la funcion en otros casos
+
+    return compiled_code
+
+
+# fin auxiliares --------------------
+
 
 async def create_behavior(db: AsyncSession, data: BehaviorCreate, current_user: User) -> Behavior:
-    get_club = await get_club_from_user(db, current_user)
 
-    new_Behavior = Behavior(
-        club_id=get_club.id,
-        name=data.name,
-        code=data.code,
-        club=get_club,
+    club = await get_club_from_user(db, current_user)
+
+    # El club no debe tener partidos en curso (local o visitante)
+    match_in_progress = await db.execute(
+        select(Match.id)
+        .where(
+            or_(Match.home_club_id == club.id, Match.away_club_id == club.id),
+            Match.status == MatchStatus.IN_PROGRESS,
+        )
+        .limit(1)  # Es para devolver al menos una fila, no traerme todo, que no hace falta
     )
 
-    db.add(new_Behavior)
-    await db.commit()
-    await db.refresh(new_Behavior)
+    if match_in_progress.scalar_one_or_none() is not None:
+        raise ConflictError("No se puede crear un comportamiento mientras hay un partido en curso")
 
+    # Que no haya un comportamiento con ese nombre ya
+    name_taken = await db.execute(
+        select(Behavior.id).where(Behavior.club_id == club.id, Behavior.name == data.name)
+    )
+
+    if name_taken.scalar_one_or_none() is not None:
+        raise ConflictError("Ya existe un comportamiento con ese nombre")
+
+    # Validar el codigo
+    try:
+        _validate_behavior_code(data.code)
+    except (SyntaxError, ValueError) as e:
+        raise ValidationError(message=str(e)) from None
+
+    # Crear y guardar la entidad
+    new_Behavior = Behavior(
+        club_id=club.id,
+        name=data.name,
+        code=data.code,
+        club=club,
+    )
+    db.add(new_Behavior)
+
+    # Por si se modifico algo luego de las validaciones (racecondition)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise ConflictError("Ya existe un comportamiento con ese nombre") from None
+
+    await db.refresh(new_Behavior)
     return new_Behavior
 
 
