@@ -103,7 +103,7 @@ class MatchController:
             self.subs_queue[team] = None
 
     def handle_change_behavior(self, bot_id: str, new_script: str) -> None:
-        if bot_id in self.orchestrator.bot_scripts:
+        if bot_id in self.orchestrator.bot_scripts:  # Esto NO comprueba ownership del bot
             self.orchestrator.bot_scripts[bot_id] = new_script
 
     def handle_substitute_player(

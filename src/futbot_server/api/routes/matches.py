@@ -1,6 +1,8 @@
-from fastapi import APIRouter, WebSocket
+from fastapi import APIRouter, Depends, WebSocket
 
 from futbot_server.core.database import DbSessionDep
+from futbot_server.core.dependecies import get_current_user
+from futbot_server.models.user import User
 from futbot_server.schemas.match import MatchCreatePayload, MatchGetPayload
 from futbot_server.services.match import (
     create_match_service,
@@ -21,8 +23,13 @@ async def create_match(payload: MatchCreatePayload, db: DbSessionDep) -> dict[st
 
 
 @router.websocket("/{match_id}/ws/watch")
-async def match_stream(websocket: WebSocket, match_id: str) -> None:
-    await match_stream_service(websocket, match_id)
+async def match_stream(
+    websocket: WebSocket,
+    match_id: str,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await match_stream_service(websocket, match_id, db, current_user)
 
 
 # Endpoint para disparar el inicio del partido

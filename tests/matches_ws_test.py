@@ -1,6 +1,6 @@
 import time
 import uuid
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import FastAPI
@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from fastapi.websockets import WebSocketDisconnect
 
 from futbot_server.api.routes.matches import router
-from futbot_server.core.dependecies import get_db_session
+from futbot_server.core.dependecies import get_current_user, get_db_session
 from futbot_server.services.match import active_matches
 
 app = FastAPI()
@@ -31,33 +31,89 @@ def get_base_payload() -> dict:
     }
 
 
+def override_get_current_user():
+    """Mock del usuario usando MagicMock para evitar errores al
+    instanciar modelos de SQLAlchemy."""
+    mock_user = MagicMock()
+    mock_user.id = uuid.uuid4()
+    return mock_user
+
+
 def override_get_db():
-    """Mock de la sesión de base de datos asíncrona de SQLAlchemy."""
+    """Mock de la sesión de BD usando MagicMock base, para no
+    romper métodos síncronos como db.add()."""
     mock_db = MagicMock()
 
-    # Interceptamos llamadas asíncronas
+    # Interceptamos llamadas explícitamente asíncronas
     mock_db.commit = AsyncMock()
 
-    # Simulamos el comportamiento de la BD asignando un ID al hacer refresh
     async def mock_refresh(instance):
         if not getattr(instance, "id", None):
             instance.id = str(uuid.uuid4())
 
     mock_db.refresh = AsyncMock(side_effect=mock_refresh)
 
-    # Retornamos el mock para que FastAPI lo use en lugar de la DB real
+    # Simulamos db.get para retornar el partido con la alineación correspondiente
+    # a las variables de los tests
+    async def mock_get(model, obj_id, **kwargs):
+        if model.__name__ == "Match":
+            match_mock = MagicMock()
+            match_mock.id = obj_id
+            match_mock.home_club_id = "00000000-0000-0000-0000-000000000001"
+            match_mock.away_club_id = "00000000-0000-0000-0000-000000000002"
+
+            def create_player(pid):
+                lp = MagicMock()
+                lp.player.id = pid
+                return lp
+
+            match_mock.home_lineup.lineup_players = [
+                create_player("bot1"),
+                create_player("jugador_1"),
+                create_player("jugador_2"),
+                create_player("jugador_3"),
+                create_player("jugador_4"),
+                create_player("suplente_1"),
+                create_player("suplente_2"),
+                create_player("suplente_3"),
+                create_player("suplente_4"),
+            ]
+            match_mock.away_lineup.lineup_players = []
+            return match_mock
+
+        elif model.__name__ == "Behavior":
+            behavior_mock = MagicMock()
+            behavior_mock.club_id = "00000000-0000-0000-0000-000000000001"
+            return behavior_mock
+
+        return None
+
+    mock_db.get = AsyncMock(side_effect=mock_get)
     yield mock_db
 
 
 @pytest.fixture
 def client():
-    """Fixture que limpia el estado global, mockea la BD y levanta el cliente."""
+    """Fixture que limpia el estado global, mockea la BD y levanta
+    el cliente autorizando al usuario."""
     active_matches.clear()
 
-    app.dependency_overrides[get_db_session] = override_get_db
+    # Limpiamos explícitamente overrides pasados por seguridad
+    app.dependency_overrides.clear()
 
-    with TestClient(app) as test_client:
-        yield test_client
+    app.dependency_overrides[get_db_session] = override_get_db
+    app.dependency_overrides[get_current_user] = override_get_current_user
+
+    # Parcheamos get_club_from_user para simular que el usuario logueado es el dueño del equipo HOME
+    with patch(
+        "futbot_server.services.match.get_club_from_user", new_callable=AsyncMock
+    ) as mock_get_club:
+        mock_club = MagicMock()
+        mock_club.id = "00000000-0000-0000-0000-000000000001"
+        mock_get_club.return_value = mock_club
+
+        with TestClient(app) as test_client:
+            yield test_client
 
     app.dependency_overrides.clear()
     active_matches.clear()
