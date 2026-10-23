@@ -1,3 +1,6 @@
+import random
+
+from fastapi.logger import logger
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -6,13 +9,14 @@ from futbot_server.core.dependecies import calculate_pagination, get_club_from_u
 from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
+    ForbiddenError,
     NotFoundError,
     UnauthorizedError,
 )
 from futbot_server.core.security import hash_password, verify_password
 from futbot_server.models.club import Club, Lineup, LineupPlayer
-from futbot_server.models.competition import League, LeagueMembership
-from futbot_server.models.enums import LeagueStatus, LineupRole
+from futbot_server.models.competition import League, LeagueMembership, Match
+from futbot_server.models.enums import LeagueStatus, LineupRole, MatchStatus, MatchType
 from futbot_server.models.user import User
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
@@ -245,6 +249,14 @@ async def join_league_service(
 
     await db.commit()
 
+    if league.max_teams == len(enrolled_club_ids) + 1:
+        try:
+            await start_league_service(db, league.id)
+        except Exception:
+            logger.exception(
+                "Falló el auto-start de la liga %s tras completarse el cupo", league.id
+            )
+
 
 # -----------------------------------------
 async def check_league_name(db: AsyncSession, name: str) -> None:
@@ -376,6 +388,111 @@ async def create_league(
     return LeagueResponse.model_validate(new_league)
 
 
+# ------------------------------------------
+async def start_league_as_host_service(
+    db: AsyncSession, league_id: str, current_user: User
+) -> None:
+    # para la solicitud del usuario
+    league = await db.get(League, league_id)
+
+    if league is None:
+        raise NotFoundError(message="La liga no existe")
+
+    if current_user.club is None or league.host_club_id != current_user.club.id:
+        raise ForbiddenError(message="No tienes permiso para iniciar la liga")
+
+    await start_league_service(db, league_id)
+
+
+# ------------------------------------------
+async def start_league_service(db: AsyncSession, league_id: str) -> None:
+    # para la solicitud del sistema, cuando se llena la liga (esta peticion "la hace el club")
+    league = await db.get(League, league_id, with_for_update=True)
+
+    if league is None:
+        raise NotFoundError(message="La liga no existe")
+
+    if league.status != LeagueStatus.PENDING:
+        raise ConflictError(message="La liga ya ha comenzado o finalizado")
+
+    memberships = (
+        (await db.execute(select(LeagueMembership).where(LeagueMembership.league_id == league_id)))
+        .scalars()
+        .all()
+    )
+    # all pasa de iterable a lista.
+
+    if len(memberships) < 3:
+        raise ConflictError("No hay suficientes clubes inscriptos")
+
+    club_ids = [m.club_id for m in memberships]
+
+    # {clave: valor for elemento in iterable}
+    lineup_by_club_id = {m.club_id: m.lineup_id for m in memberships}
+
+    # desordena aleatoriamente los clubes de la lista, asi el fixture no es predecible
+    random.shuffle(club_ids)
+    rounds = generate_fixture(club_ids)
+    matches_to_create = []
+
+    round_number = 1
+    for matches in rounds:
+        for home_id, away_id in matches:
+            matches_to_create.append(
+                Match(
+                    league_id=league_id,
+                    round=round_number,
+                    type=MatchType.LEAGUE,
+                    home_club_id=home_id,
+                    away_club_id=away_id,
+                    home_lineup_id=lineup_by_club_id[home_id],
+                    away_lineup_id=lineup_by_club_id[away_id],
+                    status=MatchStatus.SCHEDULED,
+                )
+            )
+        round_number = round_number + 1
+
+    db.add_all(matches_to_create)
+    league.status = LeagueStatus.IN_PROGRESS
+
+    # To Do: llamar al orquestador de partidos.
+    await db.commit()
+
+
+# ------------------------------------------
+def generate_fixture(club_ids: list[str]) -> list[list[tuple[str, str]]]:
+    # devuelve una lista de rondas, cada ronda es una lista de partidos
+    if len(club_ids) < 3:
+        raise ConflictError("No hay suficientes clubes para generar un fixture")
+
+    clubs: list[str | None] = list(club_ids)
+    if len(clubs) % 2 == 1:
+        clubs.append(None)
+
+    total_clubs = len(clubs)
+    number_of_rounds = total_clubs - 1
+
+    rounds: list[list[tuple[str, str]]] = []
+
+    for _round_number in range(number_of_rounds):
+        round_matches = []
+
+        # // 2 parte a la mitad la lista
+        for i in range(total_clubs // 2):
+            home = clubs[i]
+            away = clubs[total_clubs - 1 - i]
+
+            if (home is not None) and (away is not None):
+                round_matches.append((home, away))
+
+        rounds.append(round_matches)
+
+        rotated: list[str | None] = [clubs[0], clubs[len(clubs) - 1], *clubs[1 : len(clubs) - 1]]
+        clubs = rotated
+    return rounds
+
+
+# ------------------------------------------
 async def change_league_lineup_service(
     league_id: str,
     lineup: LineupSchema,

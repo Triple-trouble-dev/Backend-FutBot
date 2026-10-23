@@ -1041,3 +1041,28 @@ def create_league_private_with_password():
     )
     assert data.is_private is True
     assert data.password == "secreto123"
+
+
+# ---------------------------------------------------------------------------------
+# check_league_name
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_check_league_name_already_in_use_raises_conflict():
+    mock_db = AsyncMock()
+    query_result = MagicMock()
+    query_result.scalar_one_or_none.return_value = MagicMock()  # existe una liga con ese nombre
+    mock_db.execute.return_value = query_result
+
+    with pytest.raises(ConflictError):
+        await check_league_name(mock_db, "Liga Repetida")
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_check_league_name_available_does_not_raise():
+    mock_db = AsyncMock()
+    query_result = MagicMock()
+    query_result.scalar_one_or_none.return_value = None  # no existe ninguna liga con ese nombre
+    mock_db.execute.return_value = query_result
+
+    await check_league_name(mock_db, "Liga Nueva")  # no debería tirar nada
