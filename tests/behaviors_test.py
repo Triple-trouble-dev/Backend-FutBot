@@ -9,7 +9,12 @@ from sqlalchemy.exc import IntegrityError
 
 from futbot_server.core.database import get_db_session
 from futbot_server.core.dependecies import get_current_user
-from futbot_server.core.exceptions import ConflictError, ValidationError
+from futbot_server.core.exceptions import (
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+)
 from futbot_server.main import app
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.club import Club
@@ -17,10 +22,11 @@ from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
     BehaviorCreate,
     BehaviorResponseItem,
+    BehaviorUpdate,
     PaginatedBehaviorResponse,
     PaginationMeta,
 )
-from futbot_server.services.behaviors import create_behavior
+from futbot_server.services.behaviors import create_behavior, update_behavior_service
 
 # Helpers
 
@@ -523,14 +529,137 @@ async def test_assign_nonexistent_behavior_returns_404() -> None:
 # tests del endpoint PATCH /behaviors/{id}
 # ------------------------
 
+
+def _scalar_result(value):
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = value
+    return result
+
+
+# BD falsa
+def _make_update_db(behavior, club, match=None, assigned=None, name_taken=None) -> AsyncMock:
+    mock_db = AsyncMock()
+    mock_db.get.return_value = club
+    # Hace 4 consultas en este orden:
+    mock_db.execute.side_effect = [
+        _scalar_result(behavior),
+        _scalar_result(match),
+        _scalar_result(assigned),
+        _scalar_result(name_taken),
+    ]
+    return mock_db
+
+
 # 1. Consulta HTTP para testear routes, caso feliz
+@pytest.mark.asyncio
+async def test_patch_behavior_returns_200_and_updates_fields() -> None:
+    user = User(id="u-1", username="test_user")
+    behavior = _mock_behavior("b-1", "c-1")
+    mock_db = _make_update_db(behavior, _mock_club("c-1", "u-1"))
+
+    status_code, _ = await _make_http_request(
+        "PATCH",
+        "/behaviors/b-1",
+        json={"name": "nuevo", "code": "move(1, 0)"},
+        user=user,
+        mock_db=mock_db,
+    )
+
+    assert status_code == 200
+    assert behavior.name == "nuevo"
+    assert behavior.code == "move(1, 0)"
+    mock_db.commit.assert_awaited_once()
+
 
 # 2. El behavior no existe
+@pytest.mark.asyncio
+async def test_update_behavior_not_found() -> None:
+    user = User(id="u-1", username="test_user")
+    mock_db = _make_update_db(None, None)
+
+    with pytest.raises(NotFoundError):
+        await update_behavior_service(mock_db, "b-1", BehaviorUpdate(name="x"), user)
+
+    mock_db.commit.assert_not_awaited()
+
 
 # 3. name y code son None
+@pytest.mark.asyncio
+async def test_update_behavior_without_fields_bad_request() -> None:
+    user = User(id="u-1", username="test_user")
+    mock_db = _make_update_db(_mock_behavior("b-1", "c-1"), _mock_club("c-1", "u-1"))
+
+    with pytest.raises(BadRequestError):
+        await update_behavior_service(mock_db, "b-1", BehaviorUpdate(), user)
+
+    mock_db.commit.assert_not_awaited()
+
 
 # 4. Comportamiento asignado a un jugador
+@pytest.mark.asyncio
+async def test_update_behavior_assigned_conflict() -> None:
+    user = User(id="u-1", username="test_user")
+    mock_db = _make_update_db(
+        _mock_behavior("b-1", "c-1"),
+        _mock_club("c-1", "u-1"),
+        assigned=MagicMock(),  # Si hay jugador con ese comportamiento
+    )
+
+    with pytest.raises(ConflictError):
+        await update_behavior_service(mock_db, "b-1", BehaviorUpdate(name="x"), user)
+
+    mock_db.commit.assert_not_awaited()
+
 
 # 5. Nombre en uso
+@pytest.mark.asyncio
+async def test_update_behavior_name_taken_conflict() -> None:
+    user = User(id="u-1", username="test_user")
+    mock_db = _make_update_db(
+        _mock_behavior("b-1", "c-1"), _mock_club("c-1", "u-1"), name_taken=MagicMock()
+    )
+
+    with pytest.raises(ConflictError):
+        await update_behavior_service(mock_db, "b-1", BehaviorUpdate(name="x"), user)
+
+    mock_db.commit.assert_not_awaited()
+
 
 # 6. Codigo no valido
+@pytest.mark.asyncio
+async def test_update_behavior_invalid_code_validation_error() -> None:
+    user = User(id="u-1", username="test_user")
+    mock_db = _make_update_db(_mock_behavior("b-1", "c-1"), _mock_club("c-1", "u-1"))
+    data = BehaviorUpdate(code="while True:\n    move(1, 0)")
+
+    with pytest.raises(ValidationError):
+        await update_behavior_service(mock_db, "b-1", data, user)
+
+    mock_db.commit.assert_not_awaited()
+
+
+# 7. Race condition: falla el commit (necesario para el 100%)
+@pytest.mark.asyncio
+async def test_update_behavior_commit_integrity_error_conflict() -> None:
+    user = User(id="u-1", username="test_user")
+    mock_db = _make_update_db(_mock_behavior("b-1", "c-1"), _mock_club("c-1", "u-1"))
+    mock_db.commit = AsyncMock(side_effect=IntegrityError("stmt", {}, Exception()))
+
+    with pytest.raises(ConflictError):
+        await update_behavior_service(mock_db, "b-1", BehaviorUpdate(code="move(1, 0)"), user)
+
+    mock_db.rollback.assert_awaited_once()
+
+
+# 8. Partido en curso
+@pytest.mark.asyncio
+async def test_update_behavior_match_in_progress_conflict() -> None:
+    user = User(id="u-1", username="test_user")
+    mock_db = _make_update_db(
+        _mock_behavior("b-1", "c-1"), _mock_club("c-1", "u-1"), match=MagicMock()
+    )
+
+    with pytest.raises(ConflictError):
+        await update_behavior_service(mock_db, "b-1", BehaviorUpdate(name="x"), user)
+
+    mock_db.commit.assert_not_awaited()

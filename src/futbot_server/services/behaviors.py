@@ -70,7 +70,6 @@ class CheckNoLoop(ast.NodeVisitor):
 # Usa restrictor que ejecuta codigo de python con restricciones
 def _validate_behavior_code(code: str) -> CodeType:
 
-    # No necesitan Try porque el codigo de error sube solo
     tree = ast.parse(code)
     CheckNoLoop().visit(tree)
 
