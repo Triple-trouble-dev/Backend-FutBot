@@ -8,11 +8,13 @@ from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
     BehaviorCreate,
     BehaviorResponse,
+    BehaviorUpdate,
     PaginatedBehaviorResponse,
 )
 from futbot_server.services.behaviors import (
     create_behavior,
     list_behaviors_service,
+    update_behavior_service,
 )
 
 router = APIRouter(prefix="/behaviors", tags=["Comportamientos"])
@@ -61,17 +63,11 @@ async def get_behavior(
 
 # No se devuelve nada, pero es modificable de ser necesario
 # puedo devolver un response_model = BehaviorResponse
-
-
-# PATCH /behaviors/{id}
-# Descripción: Edita el código o nombre de
-# un comportamiento (actualización parcial).
-# Input: {"name": "str", "code": "str"}
-# (Al menos uno de los dos campos es
-# requerido, pero ambos son opcionales
-# individualmente)
-# Output: 200 (OK) | 400 (Bad Request) |
-# 401 (No autorizado) | 403 (No es el dueño)
-# | 404 (No encontrado) | 409 (Nombre
-# repetido o usuario en partido activo)
-# | 422 (Datos inválidos)
+@router.patch("/{id}", status_code=200)
+async def patch_behavior(
+    id: str,
+    data: BehaviorUpdate,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await update_behavior_service(db, id, data, current_user)

@@ -276,15 +276,5 @@ async def update_behavior_service(
         raise ConflictError("No se pudo persistir el nuevo comportamiento") from None
 
 
-# PATCH /behaviors/{id}
-# Descripción: Edita el código o nombre de
-# un comportamiento (actualización parcial).
-# Input: {"name": "str", "code": "str"}
-# (Al menos uno de los dos campos es
-# requerido, pero ambos son opcionales
-# individualmente)
-# Output: 200 (OK) | 400 (Bad Request) |
-# 401 (No autorizado) | 403 (No es el dueño)
-# | 404 (No encontrado) | 409 (Nombre
-# repetido o usuario en partido activo)
-# | 422 (Datos inválidos)
+# Deuda tecnica: modificar en la API.md
+# 409 (Nombre repetido, usuario en partido activo, comportamiento asignado)

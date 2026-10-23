@@ -517,3 +517,20 @@ async def test_assign_nonexistent_behavior_returns_404() -> None:
         mock_db=mock_db,
     )
     assert status_code == 404
+
+
+# -------------------------
+# tests del endpoint PATCH /behaviors/{id}
+# ------------------------
+
+# 1. Consulta HTTP para testear routes, caso feliz
+
+# 2. El behavior no existe
+
+# 3. name y code son None
+
+# 4. Comportamiento asignado a un jugador
+
+# 5. Nombre en uso
+
+# 6. Codigo no valido
