@@ -61,3 +61,8 @@ class PaginationMeta(BaseModel):
 class PaginatedBehaviorResponse(BaseModel):
     data: list[BehaviorResponseItem]
     meta: PaginationMeta
+
+
+class BehaviorUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=50)
+    code: str | None = Field(default=None)
