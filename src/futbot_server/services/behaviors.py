@@ -277,3 +277,47 @@ async def update_behavior_service(
 
 # Deuda tecnica: modificar en la API.md
 # 409 (Nombre repetido, usuario en partido activo, comportamiento asignado)
+
+
+async def delete_behavior_service(db: AsyncSession, behavior_id: str, current_user: User) -> None:
+
+    # El comportamiento existe (404)
+    behavior_r = await db.execute(select(Behavior).where(Behavior.id == behavior_id))
+    behavior = behavior_r.scalar_one_or_none()
+    if behavior is None:
+        raise NotFoundError(message="El comportamiento que trata de eliminar no existe")
+
+    # El usuario es dueño del comportamiento
+    user_club = await get_club_for_owner(db, behavior.club_id, current_user)
+
+    # No hay partido en curso (409)
+    matchs_in_course = await db.execute(
+        select(Match)
+        .where(
+            and_(
+                or_(Match.home_club_id == user_club.id, Match.away_club_id == user_club.id),
+                Match.status == MatchStatus.IN_PROGRESS,
+            )
+        )
+        .limit(1)
+    )
+    if matchs_in_course.scalar_one_or_none() is not None:
+        raise ConflictError(message="No se pueden eliminar comportamientos con partidos en curso")
+
+    # El comportamiento no esta asignado a ningun jugador (409)
+    behavior_is_assign = await db.execute(
+        select(Player.id).where(Player.behavior_id == behavior.id).limit(1)
+    )
+
+    if behavior_is_assign.scalar_one_or_none() is not None:
+        raise ConflictError(message="No se pueden eliminar comportamientos asignados")
+
+    # Eliminar
+    await db.delete(behavior)
+    await db.commit()
+
+    # Deuda tecnica: puede crearse una race condition aca, si entre los
+    # checkeos y el commit se asigna el behavior por ejemplo, hay varios archivos
+    # con este mismo problema, habria que crear un ticket para resolver
+    # race conditions en general
+    # Idea de solucion: (por ejemplo with_for_update() al buscar el behavior)
