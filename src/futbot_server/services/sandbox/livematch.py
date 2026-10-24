@@ -4,6 +4,7 @@ from collections.abc import Coroutine
 from typing import Any
 
 from fastapi import WebSocket
+from fastapi.websockets import WebSocketState
 
 # Cosas que se pueden ver: limite de cambios, actualmente en 3
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
@@ -14,7 +15,9 @@ class ConnectionManager:
         self.active_connections: list[WebSocket] = []
 
     async def connect(self, websocket: WebSocket) -> None:
-        await websocket.accept()
+        if websocket.client_state == WebSocketState.DISCONNECTED:
+            await websocket.accept()
+
         self.active_connections.append(websocket)
 
     def disconnect(self, websocket: WebSocket) -> None:

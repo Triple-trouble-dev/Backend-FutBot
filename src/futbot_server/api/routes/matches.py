@@ -1,8 +1,9 @@
-from fastapi import APIRouter, Depends, WebSocket
+from fastapi import APIRouter, WebSocket, status
+from fastapi.websockets import WebSocketState
 
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
-from futbot_server.models.user import User
+from futbot_server.core.exceptions import UnauthorizedError
 from futbot_server.schemas.match import MatchCreatePayload, MatchGetPayload
 from futbot_server.services.match import (
     create_match_service,
@@ -27,8 +28,38 @@ async def match_stream(
     websocket: WebSocket,
     match_id: str,
     db: DbSessionDep,
-    current_user: User = Depends(get_current_user),
 ) -> None:
+    await websocket.accept()
+
+    try:
+        # Esperar el primer mensaje JSON
+        data = await websocket.receive_json()
+
+        if data.get("action") != "authenticate" or not data.get("token"):
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION, reason="Falta token o acción de autenticación"
+            )
+            return
+
+        # Validar usando get_current_user
+        try:
+            current_user = await get_current_user(token=data["token"], db=db)
+        except UnauthorizedError:
+            # Capturamos la excepción HTTP para transformarla en un cierre WS
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION, reason="Token inválido o expirado"
+            )
+            return
+
+    except Exception:
+        # Maneja JSON malformado o desconexiones tempranas
+        if websocket.client_state == WebSocketState.CONNECTED:
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION, reason="Formato de mensaje inválido"
+            )
+        return
+
+    # 4. Si es válido, iniciar el servicio
     await match_stream_service(websocket, match_id, db, current_user)
 
 
