@@ -7,11 +7,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from futbot_server.core.database import DbSessionDep
+from futbot_server.core.dependecies import get_club_from_user
 from futbot_server.core.exceptions import NotFoundError
+from futbot_server.models.behavior import Behavior
 from futbot_server.models.club import Lineup, LineupPlayer
 from futbot_server.models.competition import Match
-from futbot_server.models.enums import LineupRole, MatchStatus
+from futbot_server.models.enums import LineupRole, MatchStatus, WatcherStatus
 from futbot_server.models.player import Player
+from futbot_server.models.user import User
 from futbot_server.schemas.match import MatchCreatePayload, MatchGetPayload
 from futbot_server.services.inbox import mark_match_as_finished_service
 from futbot_server.services.sandbox.livematch import MatchController
@@ -127,7 +130,9 @@ async def create_match_service(db: AsyncSession, payload: MatchCreatePayload) ->
     return match_id_str
 
 
-async def match_stream_service(websocket: WebSocket, match_id: str) -> None:
+async def match_stream_service(
+    websocket: WebSocket, match_id: str, db: AsyncSession, current_user: User
+) -> None:
     if match_id not in active_matches:
         await websocket.close(code=1008, reason="Match not found")
         return
@@ -136,18 +141,81 @@ async def match_stream_service(websocket: WebSocket, match_id: str) -> None:
     controller = active_matches[match_id]["controller"]
     await controller.ws_manager.connect(websocket)
 
+    club = await get_club_from_user(db, current_user)
+
+    match = await db.get(
+        Match,
+        match_id,
+        options=[
+            selectinload(Match.home_lineup)
+            .selectinload(Lineup.lineup_players)
+            .selectinload(LineupPlayer.player),
+            selectinload(Match.away_lineup)
+            .selectinload(Lineup.lineup_players)
+            .selectinload(LineupPlayer.player),
+        ],
+    )
+
+    if not match:
+        await websocket.close(code=1008, reason="Match not found in database")
+        return
+
+    watcher = WatcherStatus.EXTERNAL
+    valid_bot_ids = set()
+
+    match club.id:
+        case match.home_club_id:
+            watcher = WatcherStatus.HOME
+            if match.home_lineup:
+                valid_bot_ids = {str(lp.player.id) for lp in match.home_lineup.lineup_players}
+        case match.away_club_id:
+            watcher = WatcherStatus.VISITOR
+            if match.away_lineup:
+                valid_bot_ids = {str(lp.player.id) for lp in match.away_lineup.lineup_players}
+        case _:
+            watcher = WatcherStatus.EXTERNAL
+
     try:
         while True:
             data = await websocket.receive_json()
             action = data.get("action")
 
             # Pasamos los comandos al controller correspondiente
-            if action == "change_behavior":
-                controller.handle_change_behavior(data["bot_id"], data["new_script"])
-            elif action == "substitute_player":
-                controller.handle_substitute_player(
-                    data["team"], data["out_id"], data["in_id"], data["in_data"]
-                )
+            if action == "change_behavior" and watcher is not WatcherStatus.EXTERNAL:
+                bot_id = data.get("bot_id")
+                new_script_id = data.get("script_id")
+
+                # Validar que el bot_id corresponda a la alineación del usuario
+                if bot_id not in valid_bot_ids:
+                    await websocket.send_json(
+                        {"error": "El jugador no pertenece a tu equipo o alineación."}
+                    )
+                    continue
+
+                # Validar que el nuevo behavior le pertenezca al club
+                if new_script_id:
+                    behavior = await db.get(Behavior, new_script_id)
+                    if not behavior or behavior.club_id != club.id:
+                        await websocket.send_json(
+                            {"error": "El script proporcionado no pertenece a tu club."}
+                        )
+                        continue
+
+                controller.handle_change_behavior(bot_id, data["new_script"])
+
+            elif action == "substitute_player" and watcher is not WatcherStatus.EXTERNAL:
+                out_id = data.get("out_id")
+                in_id = data.get("in_id")
+
+                # Validar que ambos jugadores (el que entra y el que sale) sean parte
+                # de la alineación autorizada
+                if out_id not in valid_bot_ids or in_id not in valid_bot_ids:
+                    await websocket.send_json(
+                        {"error": "Los jugadores indicados para la sustitución no son válidos."}
+                    )
+                    continue
+
+                controller.handle_substitute_player(data["team"], out_id, in_id, data["in_data"])
 
     except WebSocketDisconnect:
         controller.ws_manager.disconnect(websocket)

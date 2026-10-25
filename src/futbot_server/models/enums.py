@@ -46,3 +46,9 @@ class FriendlyStatus(StrEnum):
     ACCEPTED = "accepted"
     REJECTED = "rejected"
     FINISHED = "finished"
+
+
+class WatcherStatus(StrEnum):
+    HOME = "home"
+    VISITOR = "visitor"
+    EXTERNAL = "external"
