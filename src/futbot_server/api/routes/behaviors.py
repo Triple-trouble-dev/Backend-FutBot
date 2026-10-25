@@ -85,10 +85,3 @@ async def delete_behavior(
         behavior_id=id,
         current_user=current_user,
     )
-
-
-# DELETE /behaviors/{id}
-# Descripción: Elimina un comportamiento.
-# Input: URL Param: id (ID del Comportamiento)
-# Output: 200 (OK) | 400 (Bad Request) | 401 (No autorizado)
-# | 403 (No es el dueño) | 404 (No encontrado) | 409 (En uso o usuario en partido activo)

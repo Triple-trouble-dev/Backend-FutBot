@@ -12,6 +12,7 @@ from futbot_server.core.dependecies import get_current_user
 from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
+    ForbiddenError,
     NotFoundError,
     ValidationError,
 )
@@ -26,7 +27,11 @@ from futbot_server.schemas.behaviors import (
     PaginatedBehaviorResponse,
     PaginationMeta,
 )
-from futbot_server.services.behaviors import create_behavior, update_behavior_service
+from futbot_server.services.behaviors import (
+    create_behavior,
+    delete_behavior_service,
+    update_behavior_service,
+)
 
 # Helpers
 
@@ -638,7 +643,7 @@ async def test_update_behavior_invalid_code_validation_error() -> None:
     mock_db.commit.assert_not_awaited()
 
 
-# 7. Race condition: falla el commit (necesario para el 100%)
+# 7. Race condition: falla el commit
 @pytest.mark.asyncio
 async def test_update_behavior_commit_integrity_error_conflict() -> None:
     user = User(id="u-1", username="test_user")
@@ -662,4 +667,106 @@ async def test_update_behavior_match_in_progress_conflict() -> None:
     with pytest.raises(ConflictError):
         await update_behavior_service(mock_db, "b-1", BehaviorUpdate(name="x"), user)
 
+    mock_db.commit.assert_not_awaited()
+
+
+# -------------------------
+# tests del endpoint DELETE /behaviors/{id}
+# ------------------------
+
+
+# 1. Caso feliz: desde consulta http y sale todo bien
+@pytest.mark.asyncio
+async def test_delete_behavior_returns_200_and_deletes() -> None:
+    user = User(id="u-1", username="test_user")
+    behavior = _mock_behavior("b-1", "c-1")
+    club = _mock_club("c-1", "u-1")
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [
+        _club_result(behavior),  # Behavior
+        _club_result(None),  # Partido en curso
+        _club_result(None),  # Comportamiento asignado
+    ]
+    mock_db.get.return_value = club  # get_club_for_owner
+
+    status_code, _ = await _make_http_request(
+        "DELETE", f"/behaviors/{behavior.id}", user=user, mock_db=mock_db
+    )
+
+    assert status_code == 200
+    mock_db.delete.assert_awaited_once_with(behavior)
+    mock_db.commit.assert_awaited_once()
+
+
+# 2. el comportamiento no existe
+@pytest.mark.asyncio
+async def test_delete_behavior_not_found() -> None:
+    user = User(id="u-1", username="test_user")
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [_club_result(None)]
+
+    with pytest.raises(NotFoundError):
+        await delete_behavior_service(mock_db, "no-id", user)
+
+    mock_db.delete.assert_not_awaited()
+    mock_db.commit.assert_not_awaited()
+
+
+# 3. el usuario no es dueño del comportamiento
+@pytest.mark.asyncio
+async def test_delete_behavior_not_owner() -> None:
+    user = User(id="u-1", username="test_user")
+    behavior = _mock_behavior("b-1", "c-2")
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [_club_result(behavior)]
+    mock_db.get.return_value = _mock_club("c-2", "u-other")
+
+    with pytest.raises(ForbiddenError):
+        await delete_behavior_service(mock_db, "b-1", user)
+
+    mock_db.delete.assert_not_awaited()
+    mock_db.commit.assert_not_awaited()
+
+
+# 4. hay un partido en curso
+@pytest.mark.asyncio
+async def test_delete_behavior_match_in_progress() -> None:
+    user = User(id="u-1", username="test_user")
+    behavior = _mock_behavior("b-1", "c-1")
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [
+        _club_result(behavior),
+        _club_result(MagicMock()),  # hay partido en curso
+    ]
+    mock_db.get.return_value = _mock_club("c-1", "u-1")
+
+    with pytest.raises(ConflictError):
+        await delete_behavior_service(mock_db, "b-1", user)
+
+    mock_db.delete.assert_not_awaited()
+    mock_db.commit.assert_not_awaited()
+
+
+# 5. el comportamiento esta asignado a un jugador
+@pytest.mark.asyncio
+async def test_delete_behavior_assigned_to_player() -> None:
+    user = User(id="u-1", username="test_user")
+    behavior = _mock_behavior("b-1", "c-1")
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [
+        _club_result(behavior),
+        _club_result(None),  # no hay partido en curso
+        _club_result(MagicMock()),  # hay un jugador con ese behavior
+    ]
+    mock_db.get.return_value = _mock_club("c-1", "u-1")
+
+    with pytest.raises(ConflictError):
+        await delete_behavior_service(mock_db, "b-1", user)
+
+    mock_db.delete.assert_not_awaited()
     mock_db.commit.assert_not_awaited()
