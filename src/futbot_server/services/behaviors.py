@@ -2,22 +2,30 @@ import ast
 from types import CodeType
 
 from restricted.core import Restrictor
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from futbot_server.core.dependecies import (
     calculate_pagination,
+    get_club_for_owner,
     get_club_from_user,
 )
-from futbot_server.core.exceptions import ConflictError, ValidationError
+from futbot_server.core.exceptions import (
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+    ValidationError,
+)
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.competition import Match
 from futbot_server.models.enums import MatchStatus
+from futbot_server.models.player import Player
 from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
     BehaviorCreate,
     BehaviorResponseItem,
+    BehaviorUpdate,
     PaginatedBehaviorResponse,
     PaginationMeta,
 )
@@ -62,7 +70,6 @@ class CheckNoLoop(ast.NodeVisitor):
 # Usa restrictor que ejecuta codigo de python con restricciones
 def _validate_behavior_code(code: str) -> CodeType:
 
-    # No necesitan Try porque el codigo de error sube solo
     tree = ast.parse(code)
     CheckNoLoop().visit(tree)
 
@@ -186,3 +193,87 @@ async def list_behaviors_service(
     )
 
     return PaginatedBehaviorResponse(data=items, meta=meta)
+
+
+async def update_behavior_service(
+    db: AsyncSession,
+    behavior_id: str,
+    data: BehaviorUpdate,
+    current_user: User,
+) -> None:
+
+    # El behavior existe
+    behavior_r = await db.execute(select(Behavior).where(Behavior.id == behavior_id))
+    behavior = behavior_r.scalar_one_or_none()
+    if behavior is None:
+        raise NotFoundError(message="El comportamiento que trata de editar no existe")
+
+    # El usuario es dueño del behavior
+    # Obtengo el club del behavior y comparo con el club del user
+    user_club = await get_club_for_owner(db, behavior.club_id, current_user)
+
+    # Al menos un campo
+    if data.name is None and data.code is None:
+        raise BadRequestError(message="Al menos uno de los campos debe ser no nulo")
+
+    # No hay partido en curso
+    matchs_in_course = await db.execute(
+        select(Match)
+        .where(
+            and_(
+                or_(Match.home_club_id == user_club.id, Match.away_club_id == user_club.id),
+                Match.status == MatchStatus.IN_PROGRESS,
+            )
+        )
+        .limit(1)
+    )
+    if matchs_in_course.scalar_one_or_none() is not None:
+        raise ConflictError(message="No se pueden editar comportamientos con partidos en curso")
+
+    # El comportamiento no esta asignado a ningun jugador
+    behavior_is_assign = await db.execute(
+        select(Player.id)
+        .where(Player.behavior_id == behavior.id)
+        .limit(1)  # Trae uno solo si hay, no todo
+    )
+
+    if behavior_is_assign.scalar_one_or_none() is not None:
+        raise ConflictError(message="No se pueden editar comportamientos asignados")
+
+    # Nombre no en uso
+    if data.name is not None:
+        name_taken = await db.execute(
+            select(Behavior.id).where(
+                and_(
+                    Behavior.id != behavior.id,
+                    Behavior.club_id == user_club.id,
+                    Behavior.name == data.name,
+                )
+            )
+        )
+        if name_taken.scalar_one_or_none() is not None:
+            raise ConflictError("Ya existe un comportamiento con ese nombre")
+
+    # Codigo valido
+    if data.code is not None:
+        try:
+            _validate_behavior_code(data.code)
+        except (SyntaxError, ValueError) as e:
+            raise ValidationError(message=str(e)) from None
+
+    # Guardo al final por comodidad para los tests
+    if data.name is not None:
+        behavior.name = data.name
+    if data.code is not None:
+        behavior.code = data.code
+
+    # Persistir (y manejo de racecondition)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise ConflictError("No se pudo persistir el nuevo comportamiento") from None
+
+
+# Deuda tecnica: modificar en la API.md
+# 409 (Nombre repetido, usuario en partido activo, comportamiento asignado)
