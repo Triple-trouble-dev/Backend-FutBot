@@ -14,6 +14,7 @@ from futbot_server.schemas.behaviors import (
 from futbot_server.services.behaviors import (
     create_behavior,
     create_demo_service,
+    delete_behavior_service,
     demo_stream_service,
     list_behaviors_service,
     update_behavior_service,
@@ -95,3 +96,16 @@ async def simulate_behavior(
     demo_id_str = await create_demo_service(db=db, behavior_id=behavior_id)
 
     return {"id": demo_id_str, "message": "Match created and ready for connections"}
+
+
+@router.delete("/{id}", status_code=200)
+async def delete_behavior(
+    id: str,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await delete_behavior_service(
+        db=db,
+        behavior_id=id,
+        current_user=current_user,
+    )
