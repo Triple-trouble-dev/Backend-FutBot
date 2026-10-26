@@ -8,12 +8,14 @@ from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
     BehaviorCreate,
     BehaviorResponse,
+    BehaviorUpdate,
     PaginatedBehaviorResponse,
 )
 from futbot_server.services.behaviors import (
     create_behavior,
     create_demo_service,
     list_behaviors_service,
+    update_behavior_service,
 )
 
 router = APIRouter(prefix="/behaviors", tags=["Comportamientos"])
@@ -58,6 +60,18 @@ async def get_behavior(
     await get_club_for_owner(db=db, club_id=behavior.club_id, current_user=current_user)
 
     return BehaviorResponse.model_validate(behavior)
+
+
+# No se devuelve nada, pero es modificable de ser necesario
+# puedo devolver un response_model = BehaviorResponse
+@router.patch("/{id}", status_code=200)
+async def patch_behavior(
+    id: str,
+    data: BehaviorUpdate,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await update_behavior_service(db, id, data, current_user)
 
 
 @router.post(
