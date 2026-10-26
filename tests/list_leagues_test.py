@@ -29,6 +29,7 @@ def _make_sample_league(
     status: LeagueStatus = LeagueStatus.PENDING,
     host_club_id: str = "club-host-1",
     memberships: list[LeagueMembership] | None = None,
+    decided_by_penalties: bool = False,
 ) -> League:
     league = League(
         id=league_id,
@@ -39,6 +40,7 @@ def _make_sample_league(
         is_private=is_private,
         status=status,
         host_club_id=host_club_id,
+        decided_by_penalties=decided_by_penalties,
     )
     if memberships is not None:
         league.memberships = memberships
@@ -102,12 +104,14 @@ def test_league_item_response_schema_valid() -> None:
         match_duration=180,
         is_private=False,
         status=LeagueStatus.PENDING,
+        decided_by_penalties=False,
     )
 
     assert data.id == "league-10"
     assert data.name == "Liga 1"
     assert data.current_teams == 3
     assert data.status == LeagueStatus.PENDING
+    assert data.decided_by_penalties is False
 
 
 # ---------------------------------------------------------------------------------
@@ -122,6 +126,7 @@ def test_league_item_response_schema_from_dict() -> None:
         "match_duration": 120,
         "is_private": True,
         "status": "in_progress",
+        "decided_by_penalties": True,
     }
     data = LeagueItemResponse.model_validate(payload)
 
@@ -142,6 +147,7 @@ def test_league_item_response_schema_invalid_status() -> None:
         "match_duration": 180,
         "is_private": False,
         "status": "cancelled",
+        "decided_by_penalties": True,
     }
     with pytest.raises(PydanticValidationError):
         LeagueItemResponse.model_validate(payload)
