@@ -88,7 +88,7 @@ async def join_league_endpoint(
 
 
 # --------------------------------------------
-@router.post("/leagues/{league_id}/start", status_code=200)
+@router.post("/{league_id}/start", status_code=200)
 async def start_league(
     league_id: str,
     db: DbSessionDep,
