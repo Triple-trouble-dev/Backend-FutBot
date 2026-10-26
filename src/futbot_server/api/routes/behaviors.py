@@ -13,6 +13,7 @@ from futbot_server.schemas.behaviors import (
 )
 from futbot_server.services.behaviors import (
     create_behavior,
+    delete_behavior_service,
     list_behaviors_service,
     update_behavior_service,
 )
@@ -71,3 +72,16 @@ async def patch_behavior(
     current_user: User = Depends(get_current_user),
 ) -> None:
     await update_behavior_service(db, id, data, current_user)
+
+
+@router.delete("/{id}", status_code=200)
+async def delete_behavior(
+    id: str,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await delete_behavior_service(
+        db=db,
+        behavior_id=id,
+        current_user=current_user,
+    )

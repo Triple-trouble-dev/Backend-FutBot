@@ -95,6 +95,11 @@ En caso de querer testear en el entorno local lo vas a tener que hacer a traves 
 docker compose exec api pytest
 ```
 
+Para testear el entorno viendo coverage y lineas que no se testean usar
+```bash
+docker compose exec api pytest --cov=src/futbot_server --cov-report=term-missing
+```
+
 ---
 
 ## Estructura del Proyecto
