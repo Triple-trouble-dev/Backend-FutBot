@@ -1,8 +1,9 @@
 from collections.abc import AsyncGenerator
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy.exc import IntegrityError
@@ -26,9 +27,23 @@ from futbot_server.schemas.behaviors import (
     PaginatedBehaviorResponse,
     PaginationMeta,
 )
-from futbot_server.services.behaviors import create_behavior, update_behavior_service
+from futbot_server.services.behaviors import (
+    active_demos,
+    create_behavior,
+    create_demo_service,
+    demo_start_service,
+    run_demo_task,
+    update_behavior_service,
+)
+
 
 # Helpers
+@pytest.fixture(autouse=True)
+def clean_active_demos():
+    """Limpia el estado global de demos antes y después de cada test."""
+    active_demos.clear()
+    yield
+    active_demos.clear()
 
 
 def _make_mock_db(total_items: int, behaviors: list[Behavior]) -> AsyncMock:
@@ -663,3 +678,131 @@ async def test_update_behavior_match_in_progress_conflict() -> None:
         await update_behavior_service(mock_db, "b-1", BehaviorUpdate(name="x"), user)
 
     mock_db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_demo_service_success():
+    # Simula la base de datos devolviendo un comportamiento válido
+    mock_db = AsyncMock()
+    mock_behavior = MagicMock(spec=Behavior)
+    mock_behavior.code = "move(10, 10)"
+    mock_db.get.return_value = mock_behavior
+
+    # Ejecuta el servicio
+    demo_id = await create_demo_service(mock_db, "behavior_valido")
+
+    # Verifica la generación del ID y la persistencia en memoria
+    assert isinstance(demo_id, str)
+    assert len(demo_id) > 0
+    assert demo_id in active_demos
+
+    demo_state = active_demos[demo_id]
+    assert "orchestrator" in demo_state
+    assert "controller" in demo_state
+
+    # Verifica que el script se cargó en el orquestador
+    orchestrator = demo_state["orchestrator"]
+    assert orchestrator.bot_scripts["bot_home_1"] == "move(10, 10)"
+
+
+@pytest.mark.asyncio
+async def test_create_demo_service_not_found():
+    mock_db = AsyncMock()
+    mock_db.get.return_value = None
+
+    with pytest.raises(ValueError, match="No se encontró el comportamiento"):
+        await create_demo_service(mock_db, "behavior_invalido")
+
+
+@pytest.mark.asyncio
+async def test_demo_start_service_not_found():
+    result = await demo_start_service("id_inexistente")
+    assert result == {"error": "demo not found"}
+
+
+@pytest.mark.asyncio
+async def test_demo_start_service_success():
+    demo_id = "demo_test_123"
+    active_demos[demo_id] = {"orchestrator": MagicMock(), "controller": MagicMock()}
+
+    # Interceptamos asyncio.create_task para evitar que se ejecute la simulación real
+    with patch("futbot_server.services.behaviors.asyncio.create_task") as mock_create_task:
+        result = await demo_start_service(demo_id)
+
+        assert result == {"status": "Match started"}
+        mock_create_task.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_run_demo_task_cleans_up_on_finish():
+    demo_id = "demo_test_task"
+    mock_orchestrator = AsyncMock()
+    mock_controller = MagicMock()
+    mock_controller.ws_manager.broadcast = AsyncMock()
+
+    active_demos[demo_id] = {"orchestrator": mock_orchestrator, "controller": mock_controller}
+
+    await run_demo_task(demo_id, mock_orchestrator, mock_controller)
+
+    # Verifica que se corrió la simulación y se emitió el evento final
+    mock_orchestrator.run.assert_awaited_once()
+    mock_controller.ws_manager.broadcast.assert_awaited_once_with({"event": "match_end"})
+
+    # Verifica que se borró de la memoria previniendo memory leaks
+    assert demo_id not in active_demos
+
+
+def override_get_current_user():
+    mock_user = MagicMock()
+    mock_user.id = "user_123"
+    return mock_user
+
+
+@pytest.fixture
+def mock_db():
+    db = AsyncMock()
+
+    async def mock_get(model, obj_id, **kwargs):
+        if obj_id == "b_valido":
+            behavior = MagicMock()
+            behavior.id = obj_id
+            behavior.club_id = "club_123"
+            behavior.code = "pass"
+            return behavior
+        return None
+
+    db.get = AsyncMock(side_effect=mock_get)
+    return db
+
+
+@pytest.fixture
+def client(mock_db):
+    # Sobrescribimos las dependencias de la sesión y el usuario actual
+    app.dependency_overrides[get_db_session] = lambda: mock_db
+    app.dependency_overrides[get_current_user] = override_get_current_user
+
+    # Parcheamos la dependencia de validación del dueño del club
+    with patch("futbot_server.api.routes.behaviors.get_club_for_owner", new_callable=AsyncMock):
+        with TestClient(app) as test_client:
+            yield test_client
+
+    app.dependency_overrides.clear()
+
+
+def test_simulate_behavior_success(client: TestClient):
+    # La ruta es doble por el prefix del router y el path del endpoint
+    response = client.post("/behaviors/b_valido/simulate")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "id" in data
+    assert len(data["id"]) > 0
+    assert data["message"] == "Match created and ready for connections"
+
+
+def test_simulate_behavior_not_found(client: TestClient):
+    response = client.post("/behaviors/b_invalido/simulate")
+
+    # Debe lanzar NotFoundError el cual es parseado a 404 por el manejador de excepciones global
+    # Dependiendo de tu configuración de exceptions.py, puede ser 404 o 400
+    assert response.status_code in (404, 400)

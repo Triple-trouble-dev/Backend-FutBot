@@ -75,7 +75,7 @@ async def patch_behavior(
 
 
 @router.post(
-    "/behaviors/{behavior_id}/simulate",
+    "/{behavior_id}/simulate",
 )
 async def simulate_behavior(
     behavior_id: str, db: DbSessionDep, current_user: User = Depends(get_current_user)

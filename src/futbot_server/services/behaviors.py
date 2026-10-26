@@ -206,12 +206,12 @@ async def list_behaviors_service(
 async def run_demo_task(
     demo_id: str, orchestrator: MatchOrchestrator, controller: MatchController
 ) -> None:
-    await orchestrator.run()
-
-    # Cuando el while loop de run() termina, enviamos el evento final
-    await controller.ws_manager.broadcast({"event": "match_end"})
-
-    del active_demos[demo_id]
+    try:
+        await orchestrator.run()
+        await controller.ws_manager.broadcast({"event": "match_end"})
+    finally:
+        if demo_id in active_demos:
+            del active_demos[demo_id]
 
 
 async def create_demo_service(db: AsyncSession, behavior_id: str) -> str:
