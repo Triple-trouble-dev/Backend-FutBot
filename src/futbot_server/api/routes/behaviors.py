@@ -10,7 +10,11 @@ from futbot_server.schemas.behaviors import (
     BehaviorResponse,
     PaginatedBehaviorResponse,
 )
-from futbot_server.services.behaviors import create_behavior, list_behaviors_service
+from futbot_server.services.behaviors import (
+    create_behavior,
+    create_demo_service,
+    list_behaviors_service,
+)
 
 router = APIRouter(prefix="/behaviors", tags=["Comportamientos"])
 
@@ -54,3 +58,20 @@ async def get_behavior(
     await get_club_for_owner(db=db, club_id=behavior.club_id, current_user=current_user)
 
     return BehaviorResponse.model_validate(behavior)
+
+
+@router.post(
+    "/behaviors/{behavior_id}/simulate",
+)
+async def simulate_behavior(
+    behavior_id: str, db: DbSessionDep, current_user: User = Depends(get_current_user)
+) -> dict[str, str]:
+    behavior = await db.get(Behavior, behavior_id)
+    if not behavior:
+        raise NotFoundError(message="El comportamiento no existe")
+
+    await get_club_for_owner(db=db, club_id=behavior.club_id, current_user=current_user)
+
+    demo_id_str = await create_demo_service(db=db, behavior_id=behavior_id)
+
+    return {"id": demo_id_str, "message": "Match created and ready for connections"}
