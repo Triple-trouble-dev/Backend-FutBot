@@ -209,7 +209,7 @@ async def run_demo_task(
 ) -> None:
     try:
         await orchestrator.run()
-        await controller.ws_manager.broadcast({"event": "match_end"})
+        await controller.ws_manager.broadcast({"event": "simulation_end"})
     finally:
         if demo_id in active_demos:
             del active_demos[demo_id]
