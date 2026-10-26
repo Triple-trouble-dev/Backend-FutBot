@@ -36,78 +36,8 @@ from futbot_server.services.behaviors import (
     update_behavior_service,
 )
 
-
-# Helpers
-@pytest.fixture(autouse=True)
-def clean_active_demos():
-    """Limpia el estado global de demos antes y después de cada test."""
-    active_demos.clear()
-    yield
-    active_demos.clear()
-
-
-def _make_mock_db(total_items: int, behaviors: list[Behavior]) -> AsyncMock:
-    mock_db = AsyncMock()
-
-    # sequential execute returns: 1st call for total count, 2nd call for items
-    count_result = MagicMock()
-    count_result.scalar_one.return_value = total_items
-
-    items_result = MagicMock()
-    items_result.scalars.return_value.all.return_value = behaviors
-
-    mock_db.execute.side_effect = [count_result, items_result]
-    return mock_db
-
-
-def _club_result(club):
-    result = MagicMock()
-    result.scalar_one_or_none.return_value = club
-    return result
-
-
-# Schema tests
-
-
-# ---------------------------------------------------------------------------------
-def test_behavior_response_item_valid() -> None:
-    item = BehaviorResponseItem(id="b-1", name="behavior_1")
-    assert item.id == "b-1"
-    assert item.name == "behavior_1"
-
-
-# ---------------------------------------------------------------------------------
-def test_pagination_meta_boundary_validation() -> None:
-    # boundary check: total items cannot be negative in pagination metadata
-    with pytest.raises(PydanticValidationError):
-        PaginationMeta(
-            totalItems=-1,
-            itemCount=0,
-            itemsPerPage=10,
-            totalPages=0,
-            currentPage=1,
-        )
-
-
-# ---------------------------------------------------------------------------------
-def test_paginated_behavior_response_serialization() -> None:
-    data = [BehaviorResponseItem(id="b-1", name="behavior_1")]
-    meta = PaginationMeta(
-        totalItems=1,
-        itemCount=1,
-        itemsPerPage=10,
-        totalPages=1,
-        currentPage=1,
-    )
-    response = PaginatedBehaviorResponse(data=data, meta=meta)
-    dumped = response.model_dump()
-    assert dumped["meta"]["totalItems"] == 1
-    assert dumped["data"][0]["name"] == "behavior_1"
-
-
 # ==========================================================
-
-# Helpers Simples para Tests de Rutas
+# Helpers
 # ==========================================================
 
 
@@ -180,6 +110,72 @@ async def _make_http_request(
             return response.status_code, body
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def clean_active_demos():
+    """Limpia el estado global de demos antes y después de cada test."""
+    active_demos.clear()
+    yield
+    active_demos.clear()
+
+
+def _make_mock_db(total_items: int, behaviors: list[Behavior]) -> AsyncMock:
+    mock_db = AsyncMock()
+
+    # sequential execute returns: 1st call for total count, 2nd call for items
+    count_result = MagicMock()
+    count_result.scalar_one.return_value = total_items
+
+    items_result = MagicMock()
+    items_result.scalars.return_value.all.return_value = behaviors
+
+    mock_db.execute.side_effect = [count_result, items_result]
+    return mock_db
+
+
+def _club_result(club):
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = club
+    return result
+
+
+# ---------------------------------------------------------------------------------
+# Schema tests
+# ---------------------------------------------------------------------------------
+def test_behavior_response_item_valid() -> None:
+    item = BehaviorResponseItem(id="b-1", name="behavior_1")
+    assert item.id == "b-1"
+    assert item.name == "behavior_1"
+
+
+# ---------------------------------------------------------------------------------
+def test_pagination_meta_boundary_validation() -> None:
+    # boundary check: total items cannot be negative in pagination metadata
+    with pytest.raises(PydanticValidationError):
+        PaginationMeta(
+            totalItems=-1,
+            itemCount=0,
+            itemsPerPage=10,
+            totalPages=0,
+            currentPage=1,
+        )
+
+
+# ---------------------------------------------------------------------------------
+def test_paginated_behavior_response_serialization() -> None:
+    data = [BehaviorResponseItem(id="b-1", name="behavior_1")]
+    meta = PaginationMeta(
+        totalItems=1,
+        itemCount=1,
+        itemsPerPage=10,
+        totalPages=1,
+        currentPage=1,
+    )
+    response = PaginatedBehaviorResponse(data=data, meta=meta)
+    dumped = response.model_dump()
+    assert dumped["meta"]["totalItems"] == 1
+    assert dumped["data"][0]["name"] == "behavior_1"
 
 
 # ==========================================================
@@ -364,7 +360,6 @@ async def test_create_behavior_commit_integrity_error_conflict() -> None:
 
 
 # ==========================================================
-
 # GET /behaviors/{id}
 # ==========================================================
 
@@ -423,7 +418,6 @@ async def test_get_nonexistent_behavior_returns_404() -> None:
 
 
 # ==========================================================
-
 # PUT /players/{id}/behavior
 # ==========================================================
 
@@ -540,9 +534,9 @@ async def test_assign_nonexistent_behavior_returns_404() -> None:
     assert status_code == 404
 
 
-# -------------------------
-# tests del endpoint PATCH /behaviors/{id}
-# ------------------------
+# ==========================================================
+# PATCH /behaviors/{id}
+# ==========================================================
 
 
 def _scalar_result(value):
@@ -678,6 +672,11 @@ async def test_update_behavior_match_in_progress_conflict() -> None:
         await update_behavior_service(mock_db, "b-1", BehaviorUpdate(name="x"), user)
 
     mock_db.commit.assert_not_awaited()
+
+
+# ==========================================================
+# POST /behavior/{behavior_id}/simulate
+# ==========================================================
 
 
 @pytest.mark.asyncio
