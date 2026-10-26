@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, WebSocket
 
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_club_for_owner, get_current_user
@@ -14,6 +14,7 @@ from futbot_server.schemas.behaviors import (
 from futbot_server.services.behaviors import (
     create_behavior,
     create_demo_service,
+    demo_stream_service,
     list_behaviors_service,
     update_behavior_service,
 )
@@ -72,6 +73,11 @@ async def patch_behavior(
     current_user: User = Depends(get_current_user),
 ) -> None:
     await update_behavior_service(db, id, data, current_user)
+
+
+@router.websocket("/{demo_id}/ws/watch")
+async def match_stream(websocket: WebSocket, demo_id: str) -> None:
+    await demo_stream_service(websocket, demo_id)
 
 
 @router.post(

@@ -4,6 +4,7 @@ import secrets
 from types import CodeType
 from typing import Any
 
+from fastapi import WebSocket, WebSocketDisconnect
 from restricted.core import Restrictor
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -262,6 +263,29 @@ async def demo_start_service(demo_id: str) -> dict[str, str]:
 
     asyncio.create_task(run_demo_task(demo_id, orchestrator, controller))
     return {"status": "Match started"}
+
+
+async def demo_stream_service(websocket: WebSocket, demo_id: str) -> None:
+    if demo_id not in active_demos:
+        await websocket.close(code=1008, reason="Match not found")
+        return
+
+    controller = active_demos[demo_id]["controller"]
+
+    await controller.ws_manager.connect(websocket)
+
+    # Iniciar la simulación una vez que el cliente está listo para escuchar
+    # Solo lo iniciamos si la simulación aún no empezó (tick == 0)
+    orchestrator = active_demos[demo_id]["orchestrator"]
+    if orchestrator.tick_actual == 0:
+        await demo_start_service(demo_id)
+
+    try:
+        while True:
+            await websocket.receive_json()
+
+    except WebSocketDisconnect:
+        controller.ws_manager.disconnect(websocket)
 
 
 async def update_behavior_service(

@@ -3,6 +3,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 from pydantic import ValidationError as PydanticValidationError
@@ -805,3 +806,67 @@ def test_simulate_behavior_not_found(client: TestClient):
     # Debe lanzar NotFoundError el cual es parseado a 404 por el manejador de excepciones global
     # Dependiendo de tu configuración de exceptions.py, puede ser 404 o 400
     assert response.status_code in (404, 400)
+
+
+def test_demo_stream_not_found(client: TestClient):
+    """Verifica que intentar conectar a una demo inexistente cierre el socket con código 1008."""
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with client.websocket_connect("/behaviors/id_falso/ws/watch"):
+            pass
+
+    assert exc_info.value.code == 1008
+    assert exc_info.value.reason == "Match not found"
+
+
+def test_demo_stream_success_starts_match(client: TestClient):
+    demo_id = "demo_nueva_123"
+
+    mock_orchestrator = MagicMock()
+    mock_orchestrator.tick_actual = 0
+
+    async def mock_ws_connect(websocket):
+        await websocket.accept()
+
+    mock_controller = MagicMock()
+    mock_controller.ws_manager.connect = AsyncMock(side_effect=mock_ws_connect)
+    mock_controller.ws_manager.disconnect = MagicMock()
+
+    active_demos[demo_id] = {"orchestrator": mock_orchestrator, "controller": mock_controller}
+
+    with patch(
+        "futbot_server.services.behaviors.demo_start_service", new_callable=AsyncMock
+    ) as mock_start:
+        with client.websocket_connect(f"/behaviors/{demo_id}/ws/watch") as ws:
+            # Enviamos un objeto JSON válido en lugar de texto plano
+            ws.send_json({"action": "ping"})
+
+        mock_controller.ws_manager.connect.assert_awaited_once()
+        mock_start.assert_awaited_once_with(demo_id)
+        mock_controller.ws_manager.disconnect.assert_called_once()
+
+
+def test_demo_stream_already_started_skips_start(client: TestClient):
+    demo_id = "demo_en_curso_456"
+
+    mock_orchestrator = MagicMock()
+    mock_orchestrator.tick_actual = 150
+
+    async def mock_ws_connect(websocket):
+        await websocket.accept()
+
+    mock_controller = MagicMock()
+    mock_controller.ws_manager.connect = AsyncMock(side_effect=mock_ws_connect)
+    mock_controller.ws_manager.disconnect = MagicMock()
+
+    active_demos[demo_id] = {"orchestrator": mock_orchestrator, "controller": mock_controller}
+
+    with patch(
+        "futbot_server.services.behaviors.demo_start_service", new_callable=AsyncMock
+    ) as mock_start:
+        with client.websocket_connect(f"/behaviors/{demo_id}/ws/watch") as ws:
+            # Enviamos un objeto JSON válido en lugar de texto plano
+            ws.send_json({"action": "ping"})
+
+        mock_controller.ws_manager.connect.assert_awaited_once()
+        mock_start.assert_not_called()
+        mock_controller.ws_manager.disconnect.assert_called_once()
