@@ -89,6 +89,10 @@ async def run_match_task(
         final_match.home_score = orchestrator.state["score"]["home"]
         final_match.away_score = orchestrator.state["score"]["away"]
         final_match.match_time = orchestrator.state["match_time"]
+
+        # Actualizo LeagueMembership
+        await update_league_membership(db, final_match)
+
         await db.commit()
 
         await mark_match_as_finished_service(db, match_id)
@@ -340,7 +344,7 @@ async def update_league_membership(db: AsyncSession, match: Match) -> None:
     if match.type != MatchType.LEAGUE or match.league_id is None:
         return  # los amistosos no tocan membership
 
-    league_membership = (  # me traigo dos memberships, la de local y la de visitante
+    league_memberships = (  # me traigo dos memberships, la de local y la de visitante
         (
             await db.execute(
                 select(LeagueMembership)
@@ -357,7 +361,7 @@ async def update_league_membership(db: AsyncSession, match: Match) -> None:
         .all()
     )
 
-    by_club: dict[str, LeagueMembership] = {m.club_id: m for m in league_membership}
+    by_club: dict[str, LeagueMembership] = {m.club_id: m for m in league_memberships}
 
     home_m = by_club.get(match.home_club_id)
     away_m = by_club.get(match.away_club_id)
