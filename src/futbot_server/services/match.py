@@ -369,10 +369,10 @@ async def update_league_membership(db: AsyncSession, match: Match) -> None:
     away_score = match.away_score or 0
 
     points_from_match_home = _calculate_match_points(
-        home_score, away_score, match.away_penalty_score, match.home_penalty_score
+        home_score, away_score, match.home_penalty_score, match.away_penalty_score
     )
     points_from_match_away = _calculate_match_points(
-        away_score, home_score, match.home_penalty_score, match.away_penalty_score
+        away_score, home_score, match.away_penalty_score, match.home_penalty_score
     )
 
     home_m.matches_played += 1
