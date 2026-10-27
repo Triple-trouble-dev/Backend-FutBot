@@ -51,6 +51,7 @@ def _make_sample_league(
     is_private: bool = False,
     status: LeagueStatus = LeagueStatus.PENDING,
     host_club_id: str = "club-host-1",
+    decided_by_penalties: bool = False,
 ) -> League:
     return League(
         id=league_id,
@@ -61,6 +62,7 @@ def _make_sample_league(
         is_private=is_private,
         status=status,
         host_club_id=host_club_id,
+        decided_by_penalties=decided_by_penalties,
     )
 
 
@@ -176,6 +178,7 @@ async def test_get_league_detail_success_with_teams() -> None:
     assert result.current_teams == 2
     assert result.is_private is False
     assert result.status == LeagueStatus.PENDING
+    assert result.decided_by_penalties is False
     assert result.host_club_id == league.host_club_id
     assert len(result.teams) == 2
     assert result.teams[0].club_id == "club-1"
@@ -296,6 +299,7 @@ def test_league_detail_response_schema_valid() -> None:
         "current_teams": 1,
         "is_private": False,
         "status": "pending",
+        "decided_by_penalties": False,
         "host_club_id": "club-host",
         "teams": [
             {
@@ -314,6 +318,7 @@ def test_league_detail_response_schema_valid() -> None:
     assert response.current_teams == 1
     assert response.is_private is False
     assert response.status == LeagueStatus.PENDING
+    assert response.decided_by_penalties is False
     assert response.host_club_id == "club-host"
     assert len(response.teams) == 1
     assert response.teams[0].name == "Boca"
@@ -331,6 +336,7 @@ def test_league_detail_response_schema_empty_teams() -> None:
         "current_teams": 0,
         "is_private": True,
         "status": "pending",
+        "decided_by_penalties": False,
         "host_club_id": "club-host",
         "teams": [],
     }
@@ -351,6 +357,7 @@ def test_league_detail_response_schema_all_statuses() -> None:
         "max_teams": 8,
         "current_teams": 0,
         "is_private": False,
+        "decided_by_penalties": True,
         "host_club_id": "c-1",
         "teams": [],
     }
@@ -375,6 +382,7 @@ def test_league_detail_response_schema_invalid_status() -> None:
         "current_teams": 0,
         "is_private": False,
         "status": "cancelled",
+        "decided_by_penalties": True,
         "host_club_id": "c-1",
         "teams": [],
     }

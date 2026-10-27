@@ -21,6 +21,7 @@ class LeagueDetailResponse(BaseModel):
     status: LeagueStatus
     host_club_id: str
     teams: list[TeamDetailResponse]
+    decided_by_penalties: bool
 
 
 class JoinLeagueRequest(BaseModel):
@@ -37,6 +38,7 @@ class LeagueItemResponse(BaseModel):
     match_duration: int
     is_private: bool
     status: LeagueStatus
+    decided_by_penalties: bool
 
 
 # ------------------------------------
@@ -50,6 +52,7 @@ class CreateLeagueRequest(BaseModel):
     is_private: bool = False
     password: str | None = None
     lineup: LineupSchema
+    decided_by_penalties: bool = False  # default
 
     @model_validator(mode="after")
     def check_rules(self) -> "CreateLeagueRequest":
@@ -71,3 +74,4 @@ class LeagueResponse(BaseModel):
     match_duration: int
     is_private: bool
     status: str
+    decided_by_penalties: bool

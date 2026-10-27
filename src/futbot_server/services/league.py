@@ -27,6 +27,8 @@ from futbot_server.schemas.league import (
 )
 from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
 
+# Deuda tecnica: pasar las funciones auxiliares hacia arriba para que este mas ordenado
+
 
 async def get_league_detail(
     db: AsyncSession,
@@ -69,6 +71,7 @@ async def get_league_detail(
         status=league.status,
         host_club_id=league.host_club_id,
         teams=teams,
+        decided_by_penalties=league.decided_by_penalties,
     )
 
 
@@ -117,6 +120,7 @@ async def list_leagues(
             match_duration=league.match_duration,
             is_private=league.is_private,
             status=league.status,
+            decided_by_penalties=league.decided_by_penalties,
         )
         for league in paginated
     ]
@@ -338,6 +342,7 @@ async def create_league(
 
     await validate_lineup(db, data.lineup, club)
 
+    # Hago copia del lineup
     new_lineup = Lineup(positions=data.lineup.formation)
     db.add(new_lineup)
     await db.flush()
@@ -370,6 +375,7 @@ async def create_league(
         match_duration=data.match_duration,
         is_private=data.is_private,
         password_hash=hash_password(data.password) if data.password else None,
+        decided_by_penalties=data.decided_by_penalties,
     )
     db.add(new_league)
     await db.flush()
