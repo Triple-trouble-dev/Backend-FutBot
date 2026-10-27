@@ -108,3 +108,15 @@ class MatchGetPayload(BaseModel):
     match_time: float
     home: HomeHelper
     away: AwayHelper
+
+
+# clase para guardar los puntos de cada partido y luego cargarlo en membership
+class PointsFromMatch(BaseModel):
+    points: int = 0
+    wins: int = 0
+    draws: int = 0
+    losses: int = 0
+    goals_for: int = 0
+    goals_against: int = 0
+    penalty_goals_for: int = 0
+    penalty_goals_agains: int = 0

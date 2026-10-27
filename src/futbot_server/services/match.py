@@ -11,11 +11,16 @@ from futbot_server.core.dependecies import get_club_from_user
 from futbot_server.core.exceptions import NotFoundError
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.club import Lineup, LineupPlayer
-from futbot_server.models.competition import Match
-from futbot_server.models.enums import LineupRole, MatchStatus, WatcherStatus
+from futbot_server.models.competition import LeagueMembership, Match
+from futbot_server.models.enums import (
+    LineupRole,
+    MatchStatus,
+    MatchType,
+    WatcherStatus,
+)
 from futbot_server.models.player import Player
 from futbot_server.models.user import User
-from futbot_server.schemas.match import MatchCreatePayload, MatchGetPayload
+from futbot_server.schemas.match import MatchCreatePayload, MatchGetPayload, PointsFromMatch
 from futbot_server.services.inbox import mark_match_as_finished_service
 from futbot_server.services.sandbox.livematch import MatchController
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
@@ -287,3 +292,105 @@ async def get_match_service(db: AsyncSession, match_id: str) -> MatchGetPayload:
             "lineup": map_lineup(match.away_lineup),
         },
     )
+
+
+# ------ Auxiliares para calcular puntos al finalizar el partido -----------------
+POINTS_WIN = 3
+POINTS_DRAW = 1
+POINTS_LOSS = 0
+
+
+# Funcion pura para calcular los puntos de cada partido individual
+def _calculate_match_points(
+    goals_for: int,
+    goals_against: int,
+    penalties_for: int | None = None,
+    penalties_against: int | None = None,
+) -> PointsFromMatch:
+
+    points_from_match: PointsFromMatch = PointsFromMatch()
+
+    # wins, losses and draws:
+    if goals_for > goals_against:
+        points_from_match.wins = 1
+    elif goals_for < goals_against:
+        points_from_match.losses = 1
+    elif penalties_for is not None and penalties_against is not None:
+        points_from_match.wins = int(penalties_for > penalties_against)
+        points_from_match.losses = int(penalties_for < penalties_against)
+    else:
+        points_from_match.draws = 1
+
+    # Relleno los demas campos:
+    points_from_match.points = (
+        points_from_match.wins * POINTS_WIN
+        + points_from_match.draws * POINTS_DRAW
+        + points_from_match.losses * POINTS_LOSS
+    )
+    points_from_match.goals_for = goals_for
+    points_from_match.goals_against = goals_against
+    points_from_match.penalty_goals_for = penalties_for or 0
+    points_from_match.penalty_goals_agains = penalties_against or 0
+
+    return points_from_match
+
+
+# Funcion que guarda en la base de datos PointsFromMatch
+async def update_league_membership(db: AsyncSession, match: Match) -> None:
+    if match.type != MatchType.LEAGUE or match.league_id is None:
+        return  # los amistosos no tocan membership
+
+    league_membership = (  # me traigo dos memberships, la de local y la de visitante
+        (
+            await db.execute(
+                select(LeagueMembership)
+                .where(
+                    LeagueMembership.league_id == match.league_id,
+                    LeagueMembership.club_id.in_(
+                        [match.home_club_id, match.away_club_id]
+                    ),  # preferiria usar un or aca
+                )
+                .with_for_update()  # para evitar raceConditions
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    by_club: dict[str, LeagueMembership] = {m.club_id: m for m in league_membership}
+
+    home_m = by_club.get(match.home_club_id)
+    away_m = by_club.get(match.away_club_id)
+
+    if home_m is None or away_m is None:
+        raise NotFoundError("No se ha encontrado alguno de los clubes del partido")
+
+    home_score = match.home_score or 0
+    away_score = match.away_score or 0
+
+    points_from_match_home = _calculate_match_points(
+        home_score, away_score, match.away_penalty_score, match.home_penalty_score
+    )
+    points_from_match_away = _calculate_match_points(
+        away_score, home_score, match.home_penalty_score, match.away_penalty_score
+    )
+
+    home_m.matches_played += 1
+    home_m.points += points_from_match_home.points
+    home_m.wins += points_from_match_home.wins
+    home_m.draws += points_from_match_home.draws
+    home_m.losses += points_from_match_home.losses
+    home_m.goals_for += points_from_match_home.goals_for
+    home_m.goals_against += points_from_match_home.goals_against
+    home_m.penalty_goals_for += points_from_match_home.penalty_goals_for
+    home_m.penalty_goals_against += points_from_match_home.penalty_goals_agains
+
+    away_m.matches_played += 1
+    away_m.points += points_from_match_away.points
+    away_m.wins += points_from_match_away.wins
+    away_m.draws += points_from_match_away.draws
+    away_m.losses += points_from_match_away.losses
+    away_m.goals_for += points_from_match_away.goals_for
+    away_m.goals_against += points_from_match_away.goals_against
+    away_m.penalty_goals_for += points_from_match_away.penalty_goals_for
+    away_m.penalty_goals_against += points_from_match_away.penalty_goals_agains
