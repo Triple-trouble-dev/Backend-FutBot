@@ -329,23 +329,10 @@ def _calculate_match_points(
     elif goals_for < goals_against:
         points_from_match.losses = 1
 
-    # ----debugging
     elif penalties_for is not None and penalties_against is not None:
-        print("ENTRÓ EN LA RAMA DE PENALES")
-        print("Penales a favor:", penalties_for)
-        print("Penales en contra:", penalties_against)
-
         points_from_match.wins = int(penalties_for > penalties_against)
         points_from_match.losses = int(penalties_for < penalties_against)
-
-        print("Wins:", points_from_match.wins)
-        print("Losses:", points_from_match.losses)
-    # ----debugging
-    #    elif penalties_for is not None and penalties_against is not None:
-    #        points_from_match.wins = int(penalties_for > penalties_against)
-    #        points_from_match.losses = int(penalties_for < penalties_against)
     else:
-        print("ENTRÓ EN LA RAMA DE EMPATE")
         points_from_match.draws = 1
 
     # Relleno los demas campos:

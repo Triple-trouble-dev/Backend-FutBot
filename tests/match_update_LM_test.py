@@ -143,7 +143,6 @@ async def test_update_league_membership(
     await update_league_membership(bd, match)
 
     # Local
-    # Assert - Local
     assert home.matches_played == 1
     assert home.points == expected_home[1]
     assert home.wins == expected_home[2]
@@ -154,7 +153,7 @@ async def test_update_league_membership(
     assert home.penalty_goals_for == expected_home[7]
     assert home.penalty_goals_against == expected_home[8]
 
-    # Assert - Visitante
+    # Visitante
     assert away.matches_played == 1
     assert away.points == expected_away[1]
     assert away.wins == expected_away[2]
