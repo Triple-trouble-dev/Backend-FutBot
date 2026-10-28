@@ -306,13 +306,16 @@ POINTS_LOSS = 0
 
 # Funcion pura para calcular los puntos de cada partido individual
 def _calculate_match_points(
-    goals_for: int,
-    goals_against: int,
+    goals_for: int | None,
+    goals_against: int | None,
     penalties_for: int | None = None,
     penalties_against: int | None = None,
 ) -> PointsFromMatch:
 
     points_from_match: PointsFromMatch = PointsFromMatch()
+
+    goals_for = goals_for or 0
+    goals_against = goals_against or 0
 
     # wins, losses and draws:
     if goals_for > goals_against:
@@ -337,6 +340,18 @@ def _calculate_match_points(
     points_from_match.penalty_goals_agains = penalties_against or 0
 
     return points_from_match
+
+
+def _aply_points(m: LeagueMembership, p: PointsFromMatch) -> None:
+    m.matches_played += 1
+    m.points += p.points
+    m.wins += p.wins
+    m.draws += p.draws
+    m.losses += p.losses
+    m.goals_for += p.goals_for
+    m.goals_against += p.goals_against
+    m.penalty_goals_for += p.penalty_goals_for
+    m.penalty_goals_against += p.penalty_goals_agains
 
 
 # Funcion que guarda en la base de datos PointsFromMatch
@@ -369,32 +384,13 @@ async def update_league_membership(db: AsyncSession, match: Match) -> None:
     if home_m is None or away_m is None:
         raise NotFoundError("No se ha encontrado alguno de los clubes del partido")
 
-    home_score = match.home_score or 0
-    away_score = match.away_score or 0
-
     points_from_match_home = _calculate_match_points(
-        home_score, away_score, match.home_penalty_score, match.away_penalty_score
+        match.home_score, match.away_score, match.home_penalty_score, match.away_penalty_score
     )
     points_from_match_away = _calculate_match_points(
-        away_score, home_score, match.away_penalty_score, match.home_penalty_score
+        match.away_score, match.home_score, match.away_penalty_score, match.home_penalty_score
     )
 
-    home_m.matches_played += 1
-    home_m.points += points_from_match_home.points
-    home_m.wins += points_from_match_home.wins
-    home_m.draws += points_from_match_home.draws
-    home_m.losses += points_from_match_home.losses
-    home_m.goals_for += points_from_match_home.goals_for
-    home_m.goals_against += points_from_match_home.goals_against
-    home_m.penalty_goals_for += points_from_match_home.penalty_goals_for
-    home_m.penalty_goals_against += points_from_match_home.penalty_goals_agains
+    _aply_points(home_m, points_from_match_home)
 
-    away_m.matches_played += 1
-    away_m.points += points_from_match_away.points
-    away_m.wins += points_from_match_away.wins
-    away_m.draws += points_from_match_away.draws
-    away_m.losses += points_from_match_away.losses
-    away_m.goals_for += points_from_match_away.goals_for
-    away_m.goals_against += points_from_match_away.goals_against
-    away_m.penalty_goals_for += points_from_match_away.penalty_goals_for
-    away_m.penalty_goals_against += points_from_match_away.penalty_goals_agains
+    _aply_points(away_m, points_from_match_away)
