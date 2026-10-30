@@ -69,11 +69,20 @@ class MatchController:
             self.ws_manager.broadcast({"event": "goal", "scoring_team": team, "new_score": score})
         )
 
-    def on_pause(self, reason: str) -> None:
-        self._fire_event(self.ws_manager.broadcast({"event": "match_pause", "reason": reason}))
-        self._process_substitutions()
+    def on_pause(self, reason: str, en_pausa: bool) -> None:
+        if en_pausa:
+            self._fire_event(self.ws_manager.broadcast({"event": "match_pause", "reason": reason}))
+        else:
+            substitutions = self._process_substitutions()
+            self._fire_event(
+                self.ws_manager.broadcast(
+                    {"event": "match_pause_ended", "reason": reason, "news_lineups": substitutions}
+                )
+            )
 
-    def _process_substitutions(self) -> None:
+    def _process_substitutions(self) -> list[dict[str, Any]]:
+        news_lineups: list[dict[str, Any]] = []
+
         for team in ["home", "away"]:
             sub = self.subs_queue[team]
             if sub and self.subs_count[team] < 3:
@@ -103,7 +112,18 @@ class MatchController:
 
                     self.subs_count[team] += 1
 
+                    news_lineups.append(
+                        {
+                            "team": team,
+                            "out_id": out_id,
+                            "in_id": in_id,
+                            "position": list(pos),
+                            "subs_remaining": 3 - self.subs_count[team],
+                        }
+                    )
+
             self.subs_queue[team] = None
+        return news_lineups
 
     def handle_change_behavior(self, bot_id: str, new_script: str) -> None:
         if bot_id in self.orchestrator.bot_scripts:  # Esto NO comprueba ownership del bot

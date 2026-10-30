@@ -14,6 +14,7 @@ class MatchOrchestrator:
         bot_scripts: dict[str, str],
         tps: int = 30,
         duracion: int = 300,
+        duracion_pausas: float = 30.0,
     ):
         self.state = match_state
         self.bot_scripts = bot_scripts
@@ -28,12 +29,15 @@ class MatchOrchestrator:
         # Control
         self.pausado = False
         self.terminado = False
+        self.pausa_actual: str | None = None
+        self.inicio_pausa_real: float | None = None
 
-        # Pausas (Actualmente desabilitadas)
+        # Pausas - las 3 del mismo tamaño
+        self.duracion_pausas = duracion_pausas
         self.pausas: dict[Any, Any] = {
-            #    self.ticks_totales // 4: "PRIMER_COOLING_BREAK",
-            #    self.ticks_totales // 2: "ENTRETIEMPO",
-            #    (self.ticks_totales * 3) // 4: "SEGUNDO_COOLING_BREAK",
+            self.ticks_totales // 4: "PRIMER_COOLING_BREAK",
+            self.ticks_totales // 2: "ENTRETIEMPO",
+            (self.ticks_totales * 3) // 4: "SEGUNDO_COOLING_BREAK",
         }
 
         # Arcos
@@ -47,12 +51,13 @@ class MatchOrchestrator:
         # Callbacks para la capa de WebSockets
         self.en_state_emit: list[Callable[[dict[str, Any]], None]] = []
         self.en_gol: list[Callable[[str, dict[str, int]], None]] = []
-        self.en_pausa: list[Callable[[str], None]] = []
+        self.en_pausa: list[Callable[[str, bool], None]] = []
 
     async def run(self) -> None:
 
         while self.tick_actual < self.ticks_totales:
             if self.pausado:
+                self._check_fin_pausa()
                 await asyncio.sleep(0.1)
                 continue
 
@@ -120,8 +125,32 @@ class MatchOrchestrator:
         if self.tick_actual in self.pausas:
             razon = self.pausas[self.tick_actual]
             self.pausado = True
+            self.pausa_actual = razon
+            self.inicio_pausa_real = time.perf_counter()
             for callback in self.en_pausa:
-                callback(razon)
+                callback(razon, True)
 
-    def resume(self) -> None:
+    def _check_fin_pausa(self) -> None:
+        if self.pausa_actual is None or self.inicio_pausa_real is None:
+            return
+
+        seg_actual = time.perf_counter()
+        tiempo_transcurrido = seg_actual - self.inicio_pausa_real
+
+        if tiempo_transcurrido >= self.duracion_pausas:
+            self._finalizar_pausa()
+
+    def _finalizar_pausa(self) -> None:
+        if self.pausa_actual is None:
+            return
+
+        for callback in self.en_pausa:
+            callback(self.pausa_actual, False)
+
         self.pausado = False
+        self.pausa_actual = None
+        self.inicio_pausa_real = None
+
+    # antes seteaba solo como pausado = false
+    def resume(self) -> None:
+        self._finalizar_pausa()
