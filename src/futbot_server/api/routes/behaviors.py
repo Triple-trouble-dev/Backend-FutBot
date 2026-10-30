@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, WebSocket
 
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_club_for_owner, get_current_user
@@ -13,7 +13,9 @@ from futbot_server.schemas.behaviors import (
 )
 from futbot_server.services.behaviors import (
     create_behavior,
+    create_demo_service,
     delete_behavior_service,
+    demo_stream_service,
     list_behaviors_service,
     update_behavior_service,
 )
@@ -72,6 +74,28 @@ async def patch_behavior(
     current_user: User = Depends(get_current_user),
 ) -> None:
     await update_behavior_service(db, id, data, current_user)
+
+
+@router.websocket("/{demo_id}/ws/watch")
+async def match_stream(websocket: WebSocket, demo_id: str) -> None:
+    await demo_stream_service(websocket, demo_id)
+
+
+@router.post(
+    "/{behavior_id}/simulate",
+)
+async def simulate_behavior(
+    behavior_id: str, db: DbSessionDep, current_user: User = Depends(get_current_user)
+) -> dict[str, str]:
+    behavior = await db.get(Behavior, behavior_id)
+    if not behavior:
+        raise NotFoundError(message="El comportamiento no existe")
+
+    await get_club_for_owner(db=db, club_id=behavior.club_id, current_user=current_user)
+
+    demo_id_str = await create_demo_service(db=db, behavior_id=behavior_id)
+
+    return {"id": demo_id_str, "message": "Match created and ready for connections"}
 
 
 @router.delete("/{id}", status_code=200)

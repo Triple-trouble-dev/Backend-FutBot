@@ -1,6 +1,10 @@
 import ast
+import asyncio
+import secrets
 from types import CodeType
+from typing import Any
 
+from fastapi import WebSocket, WebSocketDisconnect
 from restricted.core import Restrictor
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
@@ -29,6 +33,10 @@ from futbot_server.schemas.behaviors import (
     PaginatedBehaviorResponse,
     PaginationMeta,
 )
+from futbot_server.services.sandbox.livematch import MatchController
+from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
+
+active_demos: dict[str, dict[str, Any]] = {}
 
 # -----------------------------------
 # AUXILIARES
@@ -230,6 +238,91 @@ async def list_behaviors_service(
     )
 
     return PaginatedBehaviorResponse(data=items, meta=meta)
+
+
+# Tarea de fondo que corre la demo
+async def run_demo_task(
+    demo_id: str, orchestrator: MatchOrchestrator, controller: MatchController
+) -> None:
+    try:
+        await orchestrator.run()
+        await controller.ws_manager.broadcast({"event": "simulation_end"})
+    finally:
+        if demo_id in active_demos:
+            del active_demos[demo_id]
+
+
+async def create_demo_service(db: AsyncSession, behavior_id: str) -> str:
+    from typing import Any
+
+    behavior = await db.get(Behavior, behavior_id)
+
+    if behavior is None:
+        raise ValueError(f"No se encontró el comportamiento con ID {behavior_id}")
+
+    player: dict[str, dict[str, Any]] = {
+        "bot_home_1": {
+            "team": "home",
+            "position": [400.0, 300.0],
+            "cooldown": 0,
+            "pacss": {"speed": 60, "control": 60, "power": 60, "agility": 60, "strength": 60},
+        }
+    }
+
+    code = behavior.code
+
+    scripts: dict[str, str] = {"bot_home_1": code}
+
+    state: dict[str, Any] = {
+        "match_time": 0.0,
+        "score": {"home": 0, "away": 0},
+        "ball": {"position": [500.0, 300.0], "velocity": [0.0, 0.0]},
+        "goals": {"home": [0.0, 300.0], "away": [1000.0, 300.0]},
+        "players": player,
+    }
+
+    orchestrator = MatchOrchestrator(state, scripts, tps=30, duracion=100)
+    controller = MatchController(orchestrator)
+
+    demo_id_str = secrets.token_urlsafe(12)
+
+    active_demos[demo_id_str] = {"orchestrator": orchestrator, "controller": controller}
+
+    return demo_id_str
+
+
+async def demo_start_service(demo_id: str) -> dict[str, str]:
+    if demo_id not in active_demos:
+        return {"error": "demo not found"}
+
+    orchestrator = active_demos[demo_id]["orchestrator"]
+    controller = active_demos[demo_id]["controller"]
+
+    asyncio.create_task(run_demo_task(demo_id, orchestrator, controller))
+    return {"status": "Match started"}
+
+
+async def demo_stream_service(websocket: WebSocket, demo_id: str) -> None:
+    if demo_id not in active_demos:
+        await websocket.close(code=1008, reason="Match not found")
+        return
+
+    controller = active_demos[demo_id]["controller"]
+
+    await controller.ws_manager.connect(websocket)
+
+    # Iniciar la simulación una vez que el cliente está listo para escuchar
+    # Solo lo iniciamos si la simulación aún no empezó (tick == 0)
+    orchestrator = active_demos[demo_id]["orchestrator"]
+    if orchestrator.tick_actual == 0:
+        await demo_start_service(demo_id)
+
+    try:
+        while True:
+            await websocket.receive_json()
+
+    except WebSocketDisconnect:
+        controller.ws_manager.disconnect(websocket)
 
 
 async def update_behavior_service(
