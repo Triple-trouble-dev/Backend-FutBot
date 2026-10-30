@@ -178,7 +178,7 @@ def test_usuario_mirando_multiples_partidos_sin_crosstalk(client: TestClient):
             ctrl_A.on_goal("home", {"home": 1, "away": 0})
 
             ctrl_B = active_matches[id_b]["controller"]
-            ctrl_B.on_pause("ENTRETIEMPO")
+            ctrl_B.on_pause("ENTRETIEMPO", True)
 
             msg_A = ws_A.receive_json()
             assert msg_A["event"] == "goal"
@@ -241,7 +241,7 @@ def test_substitute_player_respeta_pausa_y_limite(client: TestClient):
         assert "jugador_1" in orchestrator.state["players"]
         assert "suplente_1" not in orchestrator.state["players"]
 
-        controller.on_pause("PRIMER_COOLING_BREAK")
+        controller.on_pause("PRIMER_COOLING_BREAK", False)
         ws.receive_json()
 
         assert "jugador_1" not in orchestrator.state["players"]
@@ -265,7 +265,7 @@ def test_substitute_player_respeta_pausa_y_limite(client: TestClient):
                 }
             )
             time.sleep(0.05)
-            controller.on_pause("PAUSA_MANUAL")
+            controller.on_pause("PAUSA_MANUAL", False)
             ws.receive_json()
 
         assert controller.subs_count["home"] == 3
