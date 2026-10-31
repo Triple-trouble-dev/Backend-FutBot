@@ -27,6 +27,11 @@ from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
 active_matches: dict[str, dict[str, Any]] = {}
 
+# Puntos que se dan a cada club al ganar, perder o empatar
+POINTS_WIN = 3
+POINTS_DRAW = 1
+POINTS_LOSS = 0
+
 
 # --------------------------------------------------------------------------
 def map_lineup(lineup: Lineup | None) -> dict[str, Any] | None:
@@ -299,18 +304,9 @@ async def get_match_service(db: AsyncSession, match_id: str) -> MatchGetPayload:
 
 
 # ------ Auxiliares para calcular puntos al finalizar el partido -----------------
-POINTS_WIN = 3
-POINTS_DRAW = 1
-POINTS_LOSS = 0
 
 
 # Funcion pura para calcular los puntos de cada partido individual
-# dudas despues de hacer los tests, no deberia agregar mas manejo de errores?
-# el caso en que me den todo none
-# el caso en que empate con penales (no se puede)
-# y no se si algun otro
-
-
 def _calculate_match_points(
     goals_for: int | None,
     goals_against: int | None,
@@ -349,19 +345,20 @@ def _calculate_match_points(
     return points_from_match
 
 
-def _aply_points(m: LeagueMembership, p: PointsFromMatch) -> None:
-    m.matches_played += 1
-    m.points += p.points
-    m.wins += p.wins
-    m.draws += p.draws
-    m.losses += p.losses
-    m.goals_for += p.goals_for
-    m.goals_against += p.goals_against
-    m.penalty_goals_for += p.penalty_goals_for
-    m.penalty_goals_against += p.penalty_goals_agains
+def _aply_points(modified: LeagueMembership, modifier: PointsFromMatch) -> None:
+    modified.matches_played += 1
+    modified.points += modifier.points
+    modified.wins += modifier.wins
+    modified.draws += modifier.draws
+    modified.losses += modifier.losses
+    modified.goals_for += modifier.goals_for
+    modified.goals_against += modifier.goals_against
+    modified.penalty_goals_for += modifier.penalty_goals_for
+    modified.penalty_goals_against += modifier.penalty_goals_agains
 
 
-# Funcion que guarda en la base de datos PointsFromMatch
+# Funcion que obtiene memberships, y las actualiza,
+# sin guardarlas en la base de datos
 async def update_league_membership(db: AsyncSession, match: Match) -> None:
     if match.type != MatchType.LEAGUE or match.league_id is None:
         return  # los amistosos no tocan membership
@@ -372,9 +369,7 @@ async def update_league_membership(db: AsyncSession, match: Match) -> None:
                 select(LeagueMembership)
                 .where(
                     LeagueMembership.league_id == match.league_id,
-                    LeagueMembership.club_id.in_(
-                        [match.home_club_id, match.away_club_id]
-                    ),  # preferiria usar un or aca
+                    LeagueMembership.club_id.in_([match.home_club_id, match.away_club_id]),
                 )
                 .with_for_update()  # para evitar raceConditions
             )
@@ -385,10 +380,10 @@ async def update_league_membership(db: AsyncSession, match: Match) -> None:
 
     by_club: dict[str, LeagueMembership] = {m.club_id: m for m in league_memberships}
 
-    home_m = by_club.get(match.home_club_id)
-    away_m = by_club.get(match.away_club_id)
+    home_membership = by_club.get(match.home_club_id)
+    away_membership = by_club.get(match.away_club_id)
 
-    if home_m is None or away_m is None:
+    if home_membership is None or away_membership is None:
         raise NotFoundError("No se ha encontrado alguno de los clubes del partido")
 
     points_from_match_home = _calculate_match_points(
@@ -398,6 +393,6 @@ async def update_league_membership(db: AsyncSession, match: Match) -> None:
         match.away_score, match.home_score, match.away_penalty_score, match.home_penalty_score
     )
 
-    _aply_points(home_m, points_from_match_home)
+    _aply_points(home_membership, points_from_match_home)
 
-    _aply_points(away_m, points_from_match_away)
+    _aply_points(away_membership, points_from_match_away)
