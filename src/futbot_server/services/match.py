@@ -11,16 +11,26 @@ from futbot_server.core.dependecies import get_club_from_user
 from futbot_server.core.exceptions import NotFoundError
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.club import Lineup, LineupPlayer
-from futbot_server.models.competition import Match
-from futbot_server.models.enums import LineupRole, MatchStatus, WatcherStatus
+from futbot_server.models.competition import LeagueMembership, Match
+from futbot_server.models.enums import (
+    LineupRole,
+    MatchStatus,
+    MatchType,
+    WatcherStatus,
+)
 from futbot_server.models.player import Player
 from futbot_server.models.user import User
-from futbot_server.schemas.match import MatchCreatePayload, MatchGetPayload
+from futbot_server.schemas.match import MatchCreatePayload, MatchGetPayload, PointsFromMatch
 from futbot_server.services.inbox import mark_match_as_finished_service
 from futbot_server.services.sandbox.livematch import MatchController
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
 active_matches: dict[str, dict[str, Any]] = {}
+
+# Puntos que se dan a cada club al ganar, perder o empatar
+POINTS_WIN = 3
+POINTS_DRAW = 1
+POINTS_LOSS = 0
 
 
 # --------------------------------------------------------------------------
@@ -84,6 +94,10 @@ async def run_match_task(
         final_match.home_score = orchestrator.state["score"]["home"]
         final_match.away_score = orchestrator.state["score"]["away"]
         final_match.match_time = orchestrator.state["match_time"]
+
+        # Actualizo LeagueMembership
+        await update_league_membership(db, final_match)
+
         await db.commit()
 
         await mark_match_as_finished_service(db, match_id)
@@ -287,3 +301,98 @@ async def get_match_service(db: AsyncSession, match_id: str) -> MatchGetPayload:
             "lineup": map_lineup(match.away_lineup),
         },
     )
+
+
+# ------ Auxiliares para calcular puntos al finalizar el partido -----------------
+
+
+# Funcion pura para calcular los puntos de cada partido individual
+def _calculate_match_points(
+    goals_for: int | None,
+    goals_against: int | None,
+    penalties_for: int | None = None,
+    penalties_against: int | None = None,
+) -> PointsFromMatch:
+
+    points_from_match: PointsFromMatch = PointsFromMatch()
+
+    goals_for = goals_for or 0
+    goals_against = goals_against or 0
+
+    # wins, losses and draws:
+    if goals_for > goals_against:
+        points_from_match.wins = 1
+    elif goals_for < goals_against:
+        points_from_match.losses = 1
+
+    elif penalties_for is not None and penalties_against is not None:
+        points_from_match.wins = int(penalties_for > penalties_against)
+        points_from_match.losses = int(penalties_for < penalties_against)
+    else:
+        points_from_match.draws = 1
+
+    # Relleno los demas campos:
+    points_from_match.points = (
+        points_from_match.wins * POINTS_WIN
+        + points_from_match.draws * POINTS_DRAW
+        + points_from_match.losses * POINTS_LOSS
+    )
+    points_from_match.goals_for = goals_for
+    points_from_match.goals_against = goals_against
+    points_from_match.penalty_goals_for = penalties_for or 0
+    points_from_match.penalty_goals_agains = penalties_against or 0
+
+    return points_from_match
+
+
+def _aply_points(modified: LeagueMembership, modifier: PointsFromMatch) -> None:
+    modified.matches_played += 1
+    modified.points += modifier.points
+    modified.wins += modifier.wins
+    modified.draws += modifier.draws
+    modified.losses += modifier.losses
+    modified.goals_for += modifier.goals_for
+    modified.goals_against += modifier.goals_against
+    modified.penalty_goals_for += modifier.penalty_goals_for
+    modified.penalty_goals_against += modifier.penalty_goals_agains
+
+
+# Funcion que obtiene memberships, y las actualiza,
+# sin guardarlas en la base de datos
+async def update_league_membership(db: AsyncSession, match: Match) -> None:
+    if match.type != MatchType.LEAGUE or match.league_id is None:
+        return  # los amistosos no tocan membership
+
+    league_memberships = (  # me traigo dos memberships, la de local y la de visitante
+        (
+            await db.execute(
+                select(LeagueMembership)
+                .where(
+                    LeagueMembership.league_id == match.league_id,
+                    LeagueMembership.club_id.in_([match.home_club_id, match.away_club_id]),
+                )
+                .with_for_update()  # para evitar raceConditions
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    by_club: dict[str, LeagueMembership] = {m.club_id: m for m in league_memberships}
+
+    home_membership = by_club.get(match.home_club_id)
+    away_membership = by_club.get(match.away_club_id)
+
+    if home_membership is None or away_membership is None:
+        raise NotFoundError("No se ha encontrado alguno de los clubes del partido")
+
+    points_from_match_home = _calculate_match_points(
+        match.home_score, match.away_score, match.home_penalty_score, match.away_penalty_score
+    )
+    points_from_match_away = _calculate_match_points(
+        match.away_score, match.home_score, match.away_penalty_score, match.home_penalty_score
+    )
+
+    _aply_points(home_membership, points_from_match_home)
+
+    _aply_points(away_membership, points_from_match_away)
