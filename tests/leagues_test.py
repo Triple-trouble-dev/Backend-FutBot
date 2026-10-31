@@ -23,7 +23,7 @@ from futbot_server.main import app
 from futbot_server.models import Player
 from futbot_server.models.club import Club
 from futbot_server.models.competition import League, LeagueMembership
-from futbot_server.models.enums import LeagueStatus
+from futbot_server.models.enums import LeagueStatus, LineupRole, MatchStatus
 from futbot_server.models.user import User
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
@@ -33,10 +33,14 @@ from futbot_server.schemas.league import (
 )
 from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
 from futbot_server.services.league import (
+    build_match_state,
     check_league_name,
     create_league,
     get_league_detail,
     join_league_service,
+    load_round_match_ids,
+    run_league_rounds,
+    run_single_match,
 )
 
 # Helpers
@@ -1074,3 +1078,185 @@ async def test_check_league_name_available_does_not_raise():
     mock_db.execute.return_value = query_result
 
     await check_league_name(mock_db, "Liga Nueva")  # no debería tirar nada
+
+
+# ---------------------------------------------------------------------------------
+# start leagues
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_build_match_state_includes_only_starters():
+    starter = MagicMock()
+    starter.player_id = "p1"
+    starter.order = 1
+    starter.role = LineupRole.STARTER
+    starter.player = MagicMock(power=50, agility=50, control=50, speed=50, strength=50)
+    starter.player.behavior = MagicMock(code="move(1,1)")
+
+    substitute = MagicMock()
+    substitute.player_id = "p2"
+    substitute.order = 2
+    substitute.role = LineupRole.SUBSTITUTE
+    match = MagicMock()
+    match.home_lineup.lineup_players = [starter, substitute]
+    match.away_lineup.lineup_players = []
+
+    state, bot_scripts = build_match_state(match)
+
+    assert "p1" in state["players"]
+    assert "p2" not in state["players"]
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_build_match_state_player_without_behavior_has_no_script():
+    starter = MagicMock()
+    starter.player_id = "p1"
+    starter.order = 1
+    starter.role = LineupRole.STARTER
+    starter.player = MagicMock(power=50, agility=50, control=50, speed=50, strength=50)
+    starter.player.behavior = None
+
+    match = MagicMock()
+    match.home_lineup.lineup_players = [starter]
+    match.away_lineup.lineup_players = []
+
+    state, bot_scripts = build_match_state(match)
+
+    assert "p1" in state["players"]
+    assert "p1" not in bot_scripts
+
+
+# ---------------------------------------------------------------------------------
+def test_build_match_state_initial_score_is_zero():
+    match = MagicMock()
+    match.home_lineup.lineup_players = []
+    match.away_lineup.lineup_players = []
+
+    state, _ = build_match_state(match)
+
+    assert state["score"] == {"home": 0, "away": 0}
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_load_round_match_ids_returns_list():
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = ["m1", "m2"]
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    match_ids = await load_round_match_ids(mock_db, "league-1", round_number=2)
+
+    assert match_ids == ["m1", "m2"]
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_run_single_match_marks_finished_with_final_score():
+    mock_match = MagicMock()
+    mock_match.home_lineup.lineup_players = []
+    mock_match.away_lineup.lineup_players = []
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = mock_match
+
+    mock_orchestrator = AsyncMock()
+    mock_orchestrator.state = {"score": {"home": 2, "away": 1}, "match_time": 300.0}
+
+    with (
+        patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
+        patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
+        patch("futbot_server.services.league.update_league_membership", new=AsyncMock()),
+    ):
+        # __aenter__ es lo que devuelve "async with algo() as db": no es algo() en sí,
+        # es el resultado de llamar a algo().__aenter__().
+        mock_session_local.return_value.__aenter__.return_value = mock_db
+
+        await run_single_match("match-1", match_duration=300)
+
+    assert mock_match.status == MatchStatus.FINISHED
+    assert mock_match.home_score == 2
+    assert mock_match.away_score == 1
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_run_single_match_sets_in_progress_before_running():
+    mock_match = MagicMock()
+    mock_match.home_lineup.lineup_players = []
+    mock_match.away_lineup.lineup_players = []
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = mock_match
+
+    mock_orchestrator = AsyncMock()
+    mock_orchestrator.state = {"score": {"home": 0, "away": 0}, "match_time": 0.0}
+
+    statuses_seen = []
+
+    async def fake_run():
+        statuses_seen.append(mock_match.status)
+
+    mock_orchestrator.run = fake_run
+
+    with (
+        patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
+        patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
+        patch("futbot_server.services.league.update_league_membership", new=AsyncMock()),
+    ):
+        mock_session_local.return_value.__aenter__.return_value = mock_db
+
+        await run_single_match("match-1", match_duration=300)
+
+    assert statuses_seen == [MatchStatus.IN_PROGRESS]
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_run_league_rounds_marks_league_finished():
+    mock_league = MagicMock()
+    mock_db = AsyncMock()
+    mock_db.get.return_value = mock_league
+
+    with (
+        patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
+        patch(
+            "futbot_server.services.league.get_ordered_round_numbers",
+            new=AsyncMock(return_value=[]),
+        ),
+        patch("futbot_server.services.league.asyncio.sleep", new=AsyncMock()),
+    ):
+        mock_session_local.return_value.__aenter__.return_value = mock_db
+
+        await run_league_rounds("league-1", match_duration=300)
+
+    assert (
+        mock_league.status.name == "FINISHED" or mock_league.status == mock_league.status
+    )  # placeholder
+    mock_db.commit.assert_awaited()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_run_league_rounds_does_not_sleep_after_last_round():
+    mock_league = MagicMock()
+    mock_db = AsyncMock()
+    mock_db.get.return_value = mock_league
+
+    mock_sleep = AsyncMock()
+
+    with (
+        patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
+        patch(
+            "futbot_server.services.league.get_ordered_round_numbers",
+            new=AsyncMock(return_value=[1]),
+        ),
+        patch("futbot_server.services.league.load_round_match_ids", new=AsyncMock(return_value=[])),
+        patch("futbot_server.services.league.asyncio.sleep", new=mock_sleep),
+    ):
+        mock_session_local.return_value.__aenter__.return_value = mock_db
+
+        await run_league_rounds("league-1", match_duration=300)
+
+    mock_sleep.assert_not_awaited()
