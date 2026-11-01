@@ -1,3 +1,4 @@
+import asyncio
 import random
 
 from fastapi.logger import logger
@@ -5,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from futbot_server.core.database import AsyncSessionLocal
 from futbot_server.core.dependecies import calculate_pagination, get_club_from_user, validate_lineup
 from futbot_server.core.exceptions import (
     BadRequestError,
@@ -26,8 +28,12 @@ from futbot_server.schemas.league import (
     TeamDetailResponse,
 )
 from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
+from futbot_server.services.lineup import get_starting_position
+from futbot_server.services.match import update_league_membership
+from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
 # Deuda tecnica: pasar las funciones auxiliares hacia arriba para que este mas ordenado
+ROUND_GAP_SECONDS = 300  # 5 minutos reales entre ronda y ronda
 
 
 async def get_league_detail(
@@ -460,42 +466,11 @@ async def start_league_service(db: AsyncSession, league_id: str) -> None:
 
     db.add_all(matches_to_create)
     league.status = LeagueStatus.IN_PROGRESS
-
-    # To Do: llamar al orquestador de partidos.
     await db.commit()
 
-
-# ------------------------------------------
-def generate_fixture(club_ids: list[str]) -> list[list[tuple[str, str]]]:
-    # devuelve una lista de rondas, cada ronda es una lista de partidos
-    if len(club_ids) < 3:
-        raise ConflictError("No hay suficientes clubes para generar un fixture")
-
-    clubs: list[str | None] = list(club_ids)
-    if len(clubs) % 2 == 1:
-        clubs.append(None)
-
-    total_clubs = len(clubs)
-    number_of_rounds = total_clubs - 1
-
-    rounds: list[list[tuple[str, str]]] = []
-
-    for _round_number in range(number_of_rounds):
-        round_matches = []
-
-        # // 2 parte a la mitad la lista
-        for i in range(total_clubs // 2):
-            home = clubs[i]
-            away = clubs[total_clubs - 1 - i]
-
-            if (home is not None) and (away is not None):
-                round_matches.append((home, away))
-
-        rounds.append(round_matches)
-
-        rotated: list[str | None] = [clubs[0], clubs[len(clubs) - 1], *clubs[1 : len(clubs) - 1]]
-        clubs = rotated
-    return rounds
+    # create task lanza la corrutina sin esperar a que vuelva. Se ejecuta en "segundo plano"
+    # si hicieramos await, el endpoint se clavaría a esperar que termine toda la liga
+    asyncio.create_task(run_league_rounds(league_id, league.match_duration))
 
 
 # ------------------------------------------
@@ -564,3 +539,198 @@ async def change_league_lineup_service(
     membership.lineup_id = new_lineup.id
 
     await db.commit()
+
+
+# ------------------------------------------
+def generate_fixture(club_ids: list[str]) -> list[list[tuple[str, str]]]:
+    # devuelve una lista de rondas, cada ronda es una lista de partidos
+    if len(club_ids) < 3:
+        raise ConflictError("No hay suficientes clubes para generar un fixture")
+
+    clubs: list[str | None] = list(club_ids)
+    if len(clubs) % 2 == 1:
+        clubs.append(None)
+
+    total_clubs = len(clubs)
+    number_of_rounds = total_clubs - 1
+
+    rounds: list[list[tuple[str, str]]] = []
+
+    for _round_number in range(number_of_rounds):
+        round_matches = []
+
+        # // 2 parte a la mitad la lista
+        for i in range(total_clubs // 2):
+            home = clubs[i]
+            away = clubs[total_clubs - 1 - i]
+
+            if (home is not None) and (away is not None):
+                round_matches.append((home, away))
+
+        rounds.append(round_matches)
+
+        rotated: list[str | None] = [clubs[0], clubs[len(clubs) - 1], *clubs[1 : len(clubs) - 1]]
+        clubs = rotated
+    return rounds
+
+
+# ------------------------------------------
+def build_match_state(match: Match) -> tuple[dict[str, object], dict[str, str]]:
+
+    players: dict[str, dict[str, object]] = {}
+    bot_scripts: dict[str, str] = {}
+
+    home_starters = [
+        lineupPlayer
+        for lineupPlayer in match.home_lineup.lineup_players
+        if lineupPlayer.role == LineupRole.STARTER
+    ]
+
+    for lineupPlayer in home_starters:
+        pid = str(lineupPlayer.player_id)
+        players[pid] = {
+            "team": "home",
+            "position": get_starting_position("home", lineupPlayer.order),
+            "cooldown": 0,
+            "pacss": {
+                "power": lineupPlayer.player.power,
+                "agility": lineupPlayer.player.agility,
+                "control": lineupPlayer.player.control,
+                "speed": lineupPlayer.player.speed,
+                "strength": lineupPlayer.player.strength,
+            },
+        }
+
+        # Nota: no deberia pasar NUNCA que un jugador no tenga comportamiento asignado,
+        # pero por las dudas...
+        if lineupPlayer.player.behavior is not None:
+            bot_scripts[pid] = lineupPlayer.player.behavior.code
+
+    away_starters = [
+        lineupPlayer
+        for lineupPlayer in match.away_lineup.lineup_players
+        if lineupPlayer.role == LineupRole.STARTER
+    ]
+
+    for lineupPlayer in away_starters:
+        pid = str(lineupPlayer.player_id)
+        players[pid] = {
+            "team": "away",
+            "position": get_starting_position("away", lineupPlayer.order),
+            "cooldown": 0,
+            "pacss": {
+                "power": lineupPlayer.player.power,
+                "agility": lineupPlayer.player.agility,
+                "control": lineupPlayer.player.control,
+                "speed": lineupPlayer.player.speed,
+                "strength": lineupPlayer.player.strength,
+            },
+        }
+        if lineupPlayer.player.behavior is not None:
+            bot_scripts[pid] = lineupPlayer.player.behavior.code
+
+    state = {
+        "match_time": 0.0,
+        "score": {"home": 0, "away": 0},
+        "ball": {"position": [500.0, 300.0], "velocity": [0.0, 0.0]},
+        "goals": {"home": [0.0, 300.0], "away": [1000.0, 300.0]},
+        "players": players,
+    }
+
+    return state, bot_scripts
+
+
+# ------------------------------------------
+async def run_single_match(match_id: str, match_duration: int) -> None:
+    # abrimos una nueva sesion para que pueda correr aunque el request original haya terminado
+    # usar la db: AsyncSession pasada por parametro no funciona porque
+    # la sesion se cierra al terminar el request
+
+    async with AsyncSessionLocal() as db:
+        match = await db.get(
+            Match,
+            match_id,
+            options=[
+                selectinload(Match.home_lineup)
+                .selectinload(Lineup.lineup_players)
+                .selectinload(LineupPlayer.player),
+                selectinload(Match.away_lineup)
+                .selectinload(Lineup.lineup_players)
+                .selectinload(LineupPlayer.player),
+            ],
+        )
+
+        if match is None:
+            logger.error("Match %s no encontrado al intentar arrancarlo", match_id)
+            return
+        state, bot_scripts = build_match_state(match)
+        orchestrator = MatchOrchestrator(state, bot_scripts, tps=30, duracion=match_duration)
+
+        match.status = MatchStatus.IN_PROGRESS
+        await db.commit()
+
+        await orchestrator.run()
+
+        match.status = MatchStatus.FINISHED
+        match.home_score = orchestrator.state["score"]["home"]
+        match.away_score = orchestrator.state["score"]["away"]
+        match.match_time = orchestrator.state["match_time"]
+
+        await update_league_membership(db, match)
+        await db.commit()
+
+
+# ------------------------------------------
+async def get_ordered_round_numbers(db: AsyncSession, league_id: str) -> list[int]:
+    result = await db.execute(
+        select(Match.round)
+        .where(Match.league_id == league_id)
+        .distinct()
+        .order_by(Match.round.asc())
+    )
+    rounds = result.scalars().all()
+    return [round for round in rounds if round is not None]
+
+
+# ------------------------------------------
+async def load_round_match_ids(db: AsyncSession, league_id: str, round_number: int) -> list[str]:
+    result = await db.execute(
+        select(Match.id).where(
+            Match.league_id == league_id,
+            Match.round == round_number,
+            Match.status == MatchStatus.SCHEDULED,
+        )
+    )
+
+    id_matches = result.scalars().all()
+    return list(id_matches)
+
+
+# ------------------------------------------
+async def run_league_rounds(league_id: str, match_duration: int) -> None:
+    async with AsyncSessionLocal() as db:
+        round_numbers = await get_ordered_round_numbers(db, league_id)
+
+    for round_number in round_numbers:
+        async with AsyncSessionLocal() as db:
+            match_ids = await load_round_match_ids(db, league_id, round_number)
+
+            tasks = []
+            for m_id in match_ids:
+                # hasta que no se hace await, no se ejecuta la func.
+                # Se crea toda la estructura lista para ser ejecutada. Esto es especial de async
+                tasks.append(run_single_match(m_id, match_duration))
+
+            # gather recibe todas esas corrutinas y las ejecuta simultaneamente.
+            # Si hay una excepcion en un elemento NO IMPIDE LA EJECUCION DEL RESTO
+            await asyncio.gather(*tasks)
+
+        is_last_round = round_number == len(round_numbers)
+        if not is_last_round:
+            await asyncio.sleep(ROUND_GAP_SECONDS)
+
+    async with AsyncSessionLocal() as db:
+        league = await db.get(League, league_id)
+        if league is not None:
+            league.status = LeagueStatus.FINISHED
+            await db.commit()
