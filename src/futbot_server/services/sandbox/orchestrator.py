@@ -15,11 +15,14 @@ class MatchOrchestrator:
         tps: int = 30,
         duracion: int = 300,
         duracion_pausas: float = 30.0,
+        penales: bool = False,
         con_pausas: bool = True,
     ):
         self.state = match_state
         self.bot_scripts = bot_scripts
         self.engine = Engine(self.state)
+        self.penales: bool = penales
+        self.fase = "TIEMPO_REGULAR"
 
         # Tiempo
         self.tps = tps
@@ -59,7 +62,7 @@ class MatchOrchestrator:
 
     async def run(self) -> None:
 
-        while self.tick_actual < self.ticks_totales:
+        while not self.terminado:
             if self.pausado:
                 self._check_fin_pausa()
                 await asyncio.sleep(0.1)
@@ -68,22 +71,43 @@ class MatchOrchestrator:
             # Interesante: perf_counter por exactitud, viene de performance
             loop_start = time.perf_counter()
 
-            acciones_tick: dict[str, dict[str, Any]] = {}
-            for bot_id, code in self.bot_scripts.items():
-                bot_action_list = run_script(code, bot_id, self.state)
-                if bot_action_list:
-                    acciones_tick[bot_id] = bot_action_list[-1]  # Diego
+            if self.fase == "TIEMPO_REGULAR":
+                if self.tick_actual < self.ticks_totales:
+                    acciones_tick: dict[str, dict[str, Any]] = {}
+                    for bot_id, code in self.bot_scripts.items():
+                        bot_action_list = run_script(code, bot_id, self.state)
+                        if bot_action_list:
+                            acciones_tick[bot_id] = bot_action_list[-1]  # Diego
 
-            # Procesamos todas las acciones en el physics engine
-            self.engine.process_tick(acciones_tick)
+                    # Procesamos todas las acciones en el physics engine
+                    self.engine.process_tick(acciones_tick)
 
-            self.tick_actual += 1
-            self.state["match_time"] = self.tick_actual / self.tps
+                    self.tick_actual += 1
+                    self.state["match_time"] = self.tick_actual / self.tps
 
-            self._check_gols()
-            self._emit_state()
-            self._check_pausas()
+                    self._check_gols()
+                    self._emit_state()
+                    self._check_pausas()
 
+                else:
+                    # Finalizó el tiempo regular
+                    if self.penales and self.state["score"]["home"] == self.state["score"]["away"]:
+                        self.fase = "PREVIA_PENALES"
+                        self._activar_pausa("INICIO_PENALES")
+                    else:
+                        self.terminado = True
+                        break
+
+            elif self.fase == "PREVIA_PENALES":
+                # Si entramos acá sin estar pausados, significa que los 30s de pausa terminaron
+                self.fase = "PENALES"
+
+            elif self.fase == "PENALES":
+                # TO DO
+                self.terminado = True
+                break
+
+            # Control de tiempo
             transcurrido = time.perf_counter() - loop_start
             sleep_time = self.duracion_del_tick - transcurrido
 
@@ -125,14 +149,17 @@ class MatchOrchestrator:
         for callback in self.en_state_emit:
             callback(self.state)
 
+    def _activar_pausa(self, razon: str) -> None:
+        self.pausado = True
+        self.pausa_actual = razon
+        self.inicio_pausa_real = time.perf_counter()
+        for callback in self.en_pausa:
+            callback(razon, True)
+
     def _check_pausas(self) -> None:
         if self.tick_actual in self.pausas:
             razon = self.pausas[self.tick_actual]
-            self.pausado = True
-            self.pausa_actual = razon
-            self.inicio_pausa_real = time.perf_counter()
-            for callback in self.en_pausa:
-                callback(razon, True)
+            self._activar_pausa(razon)
 
     def _check_fin_pausa(self) -> None:
         if self.pausa_actual is None or self.inicio_pausa_real is None:
