@@ -15,6 +15,7 @@ class MatchOrchestrator:
         tps: int = 30,
         duracion: int = 300,
         duracion_pausas: float = 30.0,
+        con_pausas: bool = True,
     ):
         self.state = match_state
         self.bot_scripts = bot_scripts
@@ -34,11 +35,14 @@ class MatchOrchestrator:
 
         # Pausas - las 3 del mismo tamaño
         self.duracion_pausas = duracion_pausas
-        self.pausas: dict[Any, Any] = {
-            self.ticks_totales // 4: "PRIMER_COOLING_BREAK",
-            self.ticks_totales // 2: "ENTRETIEMPO",
-            (self.ticks_totales * 3) // 4: "SEGUNDO_COOLING_BREAK",
-        }
+        if con_pausas:
+            self.pausas: dict[Any, Any] = {
+                self.ticks_totales // 4: "PRIMER_COOLING_BREAK",
+                self.ticks_totales // 2: "ENTRETIEMPO",
+                (self.ticks_totales * 3) // 4: "SEGUNDO_COOLING_BREAK",
+            }
+        else:
+            self.pausas = {}
 
         # Arcos
         self.arco_y_min = (CANCHA_ANCHO / 2) - 75.0
