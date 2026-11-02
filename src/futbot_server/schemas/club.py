@@ -1,5 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from futbot_server.models.enums import MatchStatus, MatchType
+
 HEX_COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"  # Que hacepto como color
 
 
@@ -59,3 +61,38 @@ class PlayerCreateResponse(BaseModel):
     speed: int
     strength: int
     is_active: bool
+
+
+# Obtener historial de partidos de un club
+class OpponentClub(BaseModel):
+    id: str
+    name: str
+    avatar_url: str
+
+
+class MatchResult(BaseModel):
+    club_score: int
+    opponent_score: int
+
+
+class GetMatchHistoryItemResponse(BaseModel):
+    match_id: str
+    league_id: str | None
+    league_name: str | None
+    type: MatchType
+    status: MatchStatus
+    opponent_club: OpponentClub
+    match_result: MatchResult | None
+
+
+class PaginatedMatchHistoryResponse(BaseModel):
+    items: list[GetMatchHistoryItemResponse]
+    total_pages: int = Field(serialization_alias="totalPages")
+
+
+# Output: 200 (OK: [{"id": "str", "league_id": "str (opt)",
+# "league_name": "str (opt)", "type": "league|friendly",
+# "status": "finished|scheduled|in_progress",
+# "opponent_club": {"id": "str", "name": "str", "avatar_url": "str"},
+# "result": {"club_score": "int", "opponent_score": "int"}}, ...])
+# | 400 (Bad Request) | 401 (No autorizado) | 404 (No encontrado)

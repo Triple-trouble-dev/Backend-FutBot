@@ -4,16 +4,23 @@ from futbot_server.core.database import DbSessionDep
 from futbot_server.core.dependecies import get_current_user
 from futbot_server.core.exceptions import ValidationError  # o la que uses para 422/400
 from futbot_server.core.storage import ALLOWED_CONTENT_TYPES, MAX_AVATAR_SIZE_BYTES
+from futbot_server.models.enums import MatchStatus
 from futbot_server.models.user import User
 from futbot_server.schemas.club import (
     ClubCreate,
     ClubCreateResponse,
+    PaginatedMatchHistoryResponse,
     PlayerCreateRequest,
     PlayerCreateResponse,
 )
 from futbot_server.schemas.lineup import LineupSchema
 from futbot_server.schemas.players import PlayerSearchResponse
-from futbot_server.services.club import create_club_service, create_player, get_lineup
+from futbot_server.services.club import (
+    create_club_service,
+    create_player,
+    get_lineup,
+    get_match_history_from_club_endpoint,
+)
 from futbot_server.services.players import list_players_club
 
 router = APIRouter(prefix="/clubs", tags=["Clubes"])
@@ -89,9 +96,26 @@ async def get_club_players_list(
     )
 
 
+# Deuda tecnica: aca usamos HTTP error en vez de los errores definidos por nosotros
 @router.get("/{id}/lineup", response_model=LineupSchema, status_code=status.HTTP_200_OK)
 async def get_club_lineup(
     db: DbSessionDep, id: str, current_user: User = Depends(get_current_user)
 ) -> LineupSchema:
     lineup = await get_lineup(db, id, current_user)
     return lineup
+
+
+# Obtener historial de partidos de un club
+@router.get("/{id}/matches", response_model=PaginatedMatchHistoryResponse, status_code=200)
+async def get_match_history_from_club(
+    db: DbSessionDep,
+    id: str,
+    status: MatchStatus | None = None,
+    page: int | None = None,
+    pageSize: int | None = 10,
+    current_user: User = Depends(get_current_user),
+) -> PaginatedMatchHistoryResponse:
+    response = await get_match_history_from_club_endpoint(
+        db, id, status, page, pageSize, current_user
+    )
+    return response

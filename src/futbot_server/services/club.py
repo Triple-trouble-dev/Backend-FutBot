@@ -1,21 +1,31 @@
 from typing import BinaryIO
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from futbot_server.core.dependecies import (
+    calculate_pagination,
     check_unique_number_player,
     get_club_for_owner,
     get_lineup_players,
 )
-from futbot_server.core.exceptions import ConflictError, NotFoundError
+from futbot_server.core.exceptions import (
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+)
 from futbot_server.core.storage import upload_avatar
 from futbot_server.models.club import Club, Lineup
-from futbot_server.models.enums import LineupRole
+from futbot_server.models.competition import League, Match
+from futbot_server.models.enums import LineupRole, MatchStatus
 from futbot_server.models.player import Player
 from futbot_server.models.user import User
 from futbot_server.schemas.club import (
     ClubCreate,
+    GetMatchHistoryItemResponse,
+    MatchResult,
+    OpponentClub,
+    PaginatedMatchHistoryResponse,
     PlayerCreateRequest,
 )
 from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
@@ -102,3 +112,133 @@ async def get_lineup(db: AsyncSession, club_id: str, current_user: User) -> Line
     for lineup_player in list_substitutes:
         substitutes_l.append(lineup_player.player_id)
     return LineupSchema(formation=formation_l, starters=starters_l, substitutes=substitutes_l)
+
+
+# Deuda tecnica: en muchos endpoints traemos todo desde la base
+# y luego aplicamos paginacion.
+# Es mas eficiente contar los items, calcular paginacion, y luego
+# traer desde la base solo lo necesario, usando .offset y .limit
+# como se hace en este endpoint
+
+
+async def get_match_history_from_club_endpoint(
+    db: AsyncSession,
+    id: str,
+    status: MatchStatus | None,
+    page: int | None,
+    page_size: int | None,
+    current_user: User,
+) -> PaginatedMatchHistoryResponse:
+    # Validar paginacion
+    if page is not None and page < 1:
+        raise BadRequestError(message="page debe ser mayor o igual a 1")
+    if page_size is not None and page_size < 1:
+        raise BadRequestError(message="pageSize debe ser mayor o igual a 1")
+
+    # Ver que el club exista
+    club = await db.get(Club, id)
+    if club is None:
+        raise NotFoundError("El club no existe")
+
+    # Filtros: partidos donde el club es local o visitante y status si viene
+    filters = [or_(Match.home_club_id == id, Match.away_club_id == id)]
+    if status is not None:
+        filters.append(Match.status == status)
+
+    # Contar cantidad de partidos para paginar
+    total_matchs = (
+        await db.execute(select(func.count()).select_from(Match).where(*filters))
+    ).scalar_one()
+
+    # Calcular paginacion
+    page_calc = calculate_pagination(page, page_size, total_matchs)
+
+    # Traer los partidos (ordeno por created_at y por id, aplico offset y limit)
+    paginated_matchs = (
+        (
+            await db.execute(
+                select(Match)
+                .where(*filters)
+                .order_by(Match.created_at.desc(), Match.id.desc())
+                .offset(page_calc.offset)
+                .limit(page_calc.page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    # Me traigo los clubs rivales en un diccionario
+    clubs_id = set()  # Set con los id de los clubes rivales
+    for a_match in paginated_matchs:
+        if a_match.home_club_id != id:
+            clubs_id.add(a_match.home_club_id)
+        else:
+            clubs_id.add(a_match.away_club_id)
+
+    clubs = (await db.execute(select(Club).where(Club.id.in_(clubs_id)))).scalars().all()
+
+    clubs_by_id = {}
+    for a_club in clubs:
+        clubs_by_id[a_club.id] = a_club
+
+    clubs_by_match_id = {}
+    for a_match in paginated_matchs:
+        if a_match.home_club_id != id:
+            opponent_club_id = a_match.home_club_id
+        else:
+            opponent_club_id = a_match.away_club_id
+
+        club_rival = clubs_by_id[opponent_club_id]
+        clubs_by_match_id[a_match.id] = OpponentClub(
+            id=opponent_club_id, name=club_rival.name, avatar_url=club_rival.avatar_url
+        )
+
+    # Traer las ligas (si es que hay)
+    leagues_id = set()
+    for a_match in paginated_matchs:
+        if a_match.league_id is not None:
+            leagues_id.add(a_match.league_id)
+
+    leagues = (await db.execute(select(League).where(League.id.in_(leagues_id)))).scalars().all()
+
+    leagues_by_id = {}
+    for a_league in leagues:
+        leagues_by_id[a_league.id] = a_league
+
+    # Armar item de respuesta
+    items_response = []
+    for a_match in paginated_matchs:
+        if a_match.league_id is not None:
+            league_name = leagues_by_id[a_match.league_id].name
+        else:
+            league_name = None
+
+        if (
+            a_match.status != MatchStatus.FINISHED
+            or a_match.home_score is None  # si no pongo este y el de abajo mypy se enoja
+            or a_match.away_score is None
+        ):
+            match_result = None
+        elif a_match.home_club_id == id:
+            match_result = MatchResult(
+                club_score=a_match.home_score, opponent_score=a_match.away_score
+            )
+        else:
+            match_result = MatchResult(
+                club_score=a_match.away_score, opponent_score=a_match.home_score
+            )
+
+        items_response.append(
+            GetMatchHistoryItemResponse(
+                match_id=a_match.id,
+                league_id=a_match.league_id,
+                league_name=league_name,
+                type=a_match.type,
+                status=a_match.status,
+                opponent_club=clubs_by_match_id[a_match.id],
+                match_result=match_result,
+            )
+        )
+
+    return PaginatedMatchHistoryResponse(items=items_response, total_pages=page_calc.total_pages)
