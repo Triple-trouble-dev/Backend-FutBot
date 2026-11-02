@@ -281,7 +281,7 @@ async def create_demo_service(db: AsyncSession, behavior_id: str) -> str:
         "players": player,
     }
 
-    orchestrator = MatchOrchestrator(state, scripts, tps=30, duracion=100)
+    orchestrator = MatchOrchestrator(state, scripts, tps=30, duracion=100, con_pausas=False)
     controller = MatchController(orchestrator)
 
     demo_id_str = secrets.token_urlsafe(12)
@@ -304,7 +304,10 @@ async def demo_start_service(demo_id: str) -> dict[str, str]:
 
 async def demo_stream_service(websocket: WebSocket, demo_id: str) -> None:
     if demo_id not in active_demos:
-        await websocket.close(code=1008, reason="Match not found")
+        await websocket.accept()  # Aceptar el handshake HTTP primero
+        await websocket.close(
+            code=1008, reason="Match not found"
+        )  # Y después el error, igual DEUDA
         return
 
     controller = active_demos[demo_id]["controller"]

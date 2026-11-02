@@ -15,7 +15,7 @@ class ConnectionManager:
         self.active_connections: list[WebSocket] = []
 
     async def connect(self, websocket: WebSocket) -> None:
-        if websocket.client_state == WebSocketState.DISCONNECTED:
+        if websocket.client_state == WebSocketState.CONNECTING:
             await websocket.accept()
 
         self.active_connections.append(websocket)

@@ -813,8 +813,9 @@ def test_simulate_behavior_not_found(client: TestClient):
 def test_demo_stream_not_found(client: TestClient):
     """Verifica que intentar conectar a una demo inexistente cierre el socket con código 1008."""
     with pytest.raises(WebSocketDisconnect) as exc_info:
-        with client.websocket_connect("/behaviors/id_falso/ws/watch"):
-            pass
+        # Guardamos la instancia del websocket cliente usando 'as ws'
+        with client.websocket_connect("/behaviors/id_falso/ws/watch") as ws:
+            ws.receive_json()
 
     assert exc_info.value.code == 1008
     assert exc_info.value.reason == "Match not found"
