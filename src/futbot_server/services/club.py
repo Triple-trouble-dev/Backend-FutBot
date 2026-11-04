@@ -16,7 +16,7 @@ from futbot_server.core.exceptions import (
 )
 from futbot_server.core.storage import upload_avatar
 from futbot_server.models.club import Club, Lineup
-from futbot_server.models.competition import League, Match
+from futbot_server.models.competition import ClubStatistics, League, Match
 from futbot_server.models.enums import LineupRole, MatchStatus
 from futbot_server.models.player import Player
 from futbot_server.models.user import User
@@ -84,6 +84,10 @@ async def create_club_service(
         primary_color=club_data.primary_color,
         secondary_color=club_data.secondary_color,
     )
+
+    # Creo ClubStatistics para el club
+    club.statistics = ClubStatistics()
+
     db.add(club)
 
     await db.commit()

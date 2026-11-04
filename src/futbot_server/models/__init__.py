@@ -1,7 +1,12 @@
 from futbot_server.models.base import Base
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.club import Club, Lineup, LineupPlayer
-from futbot_server.models.competition import League, LeagueMembership, Match
+from futbot_server.models.competition import (
+    ClubStatistics,
+    League,
+    LeagueMembership,
+    Match,
+)
 from futbot_server.models.enums import (
     FriendlyStatus,
     LeagueStatus,
@@ -18,6 +23,7 @@ __all__ = [
     "Base",
     "Behavior",
     "Club",
+    "ClubStatistics",
     "FriendRequest",
     "FriendlyInvite",
     "FriendlyStatus",
