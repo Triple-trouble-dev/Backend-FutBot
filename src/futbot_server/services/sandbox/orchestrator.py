@@ -18,6 +18,59 @@ class MatchOrchestrator:
         penales: bool = False,
         con_pausas: bool = True,
     ):
+
+        self.PATEADOR_SCRIPT = """
+        mi_id = get_own_id()
+
+        if has_ball(mi_id):
+            bx, by = get_ball_position()
+            gx, gy = get_goal_position(False)
+
+            tiempo = get_match_time()
+            entropia = int((tiempo * 137) + (bx * 19) + (by * 7))
+            rand_val = entropia % 100
+
+            offset_y = (rand_val / 99.0) * 140.0 - 70.0
+            target_y = gy + offset_y
+
+            fuerza = 40 + (entropia % 61)
+
+            dx = gx - bx
+            dy = target_y - by
+
+            shoot(dx, dy, int(fuerza), False)
+        """
+
+        self.ARQUERO_SCRIPT = """
+        mi_id = get_own_id()
+        mx, my = position(mi_id)
+        bx, by = get_ball_position()
+
+        distancia_x = abs(bx - mx)
+
+        if distancia_x < 125.0:
+            tiempo = get_match_time()
+            entropia = int((tiempo * 331) + (bx * 11) + (by * 3))
+            decision = entropia % 100
+
+            dx = 0.0
+            dy = 0.0
+
+            if decision < 40:
+                dy = -100.0
+            elif decision < 80:
+                dy = 100.0
+            else:
+                dx = 30.0 if mx < bx else -30.0
+                dy = 0.0
+
+            prob_error = (entropia * 7) % 100
+            if prob_error < 15:
+                dy = dy * -1.5
+
+            move(dx, dy)
+        """
+
         self.state = match_state
         self.bot_scripts = bot_scripts
         self.engine = Engine(self.state)
@@ -60,6 +113,16 @@ class MatchOrchestrator:
         self.en_gol: list[Callable[[str, dict[str, int]], None]] = []
         self.en_pausa: list[Callable[[str, bool], None]] = []
 
+        # Variables para Penales
+        self.penales_tiro_actual = 0  # Cuenta hasta 5 tiros por equipo
+        self.penales_equipo_actual = "home"
+        self.penales_ticks_tiro = 0
+        self.penales_max_ticks = self.tps * 12  # 12 segundos máximo por penal
+        self.arquero_home = ""
+        self.arquero_away = ""
+        self.pateadores_home: list[str] = []
+        self.pateadores_away: list[str] = []
+
     async def run(self) -> None:
 
         while not self.terminado:
@@ -99,13 +162,69 @@ class MatchOrchestrator:
                         break
 
             elif self.fase == "PREVIA_PENALES":
-                # Si entramos acá sin estar pausados, significa que los 30s de pausa terminaron
+                self._setup_penales_roles()
+                self._preparar_tiro_penal()
                 self.fase = "PENALES"
 
             elif self.fase == "PENALES":
-                # TO DO
-                self.terminado = True
-                break
+                # Filtramos las acciones para que solo ejecuten el pateador y el arquero activos
+                acciones_tick = {}
+                for bot_id, code in self.bot_scripts.items():
+                    if self.state["players"][bot_id]["position"][0] < 0:
+                        continue
+                    bot_action_list = run_script(code, bot_id, self.state)
+                    if bot_action_list:
+                        acciones_tick[bot_id] = bot_action_list[-1]
+                self.engine.process_tick(acciones_tick)
+                self.penales_ticks_tiro += 1
+                self._emit_state()
+
+                # --- Lógica de validación del penal ---
+
+                bx, by = self.state["ball"]["position"]
+                gol = None
+                # Verificamos si la pelota entró en el arco correspondiente
+                if self.arco_y_min <= by <= self.arco_y_max:
+                    if bx <= PELOTA_RADIO and self.penales_equipo_actual == "away":
+                        gol = "away"
+                    elif bx >= CANCHA_LARGO - PELOTA_RADIO and self.penales_equipo_actual == "home":
+                        gol = "home"
+                tiro_terminado = False
+                # Si hay gol, se suma al marcador global y termina el tiro
+                if gol:
+                    self.state["score"][gol] += 1
+                    for callback in self.en_gol:
+                        callback(gol, self.state["score"])
+                    tiro_terminado = True
+
+                # Si pasan 10 segundos (10 * ticks por segundo) sin gol, es fallo y termina el tiro
+                elif self.penales_ticks_tiro >= 10 * self.tps:
+                    tiro_terminado = True
+                if tiro_terminado:
+                    self.penales_tiro_actual += 1
+
+                    # Alternamos el equipo que patea
+
+                    self.penales_equipo_actual = (
+                        "away" if self.penales_equipo_actual == "home" else "home"
+                    )
+
+                    # Verificamos si terminaron los 5 tiros por equipo (10 en total)
+
+                    if self.penales_tiro_actual >= 10:
+                        # Solo terminamos si la ronda es par (ambos patearon) y se rompió el empate
+
+                        if (
+                            self.penales_tiro_actual % 2 == 0
+                            and self.state["score"]["home"] != self.state["score"]["away"]
+                        ):
+                            self.terminado = True
+                        else:
+                            # Muerte súbita: siguen pateando de a pares
+                            self._preparar_tiro_penal()
+                    else:
+                        # Aún dentro de los primeros 10 tiros
+                        self._preparar_tiro_penal()
 
             # Control de tiempo
             transcurrido = time.perf_counter() - loop_start
@@ -181,6 +300,56 @@ class MatchOrchestrator:
         self.pausado = False
         self.pausa_actual = None
         self.inicio_pausa_real = None
+
+    def _setup_penales_roles(self) -> None:
+        home_players = [pid for pid, p in self.state["players"].items() if p["team"] == "home"]
+        away_players = [pid for pid, p in self.state["players"].items() if p["team"] == "away"]
+
+        # El primer jugador es el arquero, el resto patea
+        self.arquero_home = home_players[0]
+        self.pateadores_home = home_players[1:] if len(home_players) > 1 else home_players
+
+        self.arquero_away = away_players[0]
+        self.pateadores_away = away_players[1:] if len(away_players) > 1 else away_players
+
+    def _preparar_tiro_penal(self) -> None:
+        # Mover a todos los jugadores fuera de la cancha temporalmente
+        espaciado = 0.0
+        for p in self.state["players"].values():
+            p["position"] = [-100.0, -100.0 - espaciado]
+            p["cooldown"] = 0
+            espaciado += 25.0  # Los separamos por más del diámetro de colisión (20.0)
+
+        self.state["ball"]["velocity"] = [0.0, 0.0]
+        self.penales_ticks_tiro = 0
+
+        # Identificar y posicionar dependiendo de quién patea
+        if self.penales_equipo_actual == "home":
+            arquero_id = self.arquero_away
+            pateador_id = self.pateadores_home[self.penales_tiro_actual % len(self.pateadores_home)]
+
+            arquero = self.state["players"][arquero_id]
+            pateador = self.state["players"][pateador_id]
+
+            # Patea Home hacia el arco Away (derecha)
+            arquero["position"] = [CANCHA_LARGO - 20.0, CANCHA_ANCHO / 2.0]
+            pateador["position"] = [CANCHA_LARGO - 180.0, CANCHA_ANCHO / 2.0]
+            self.state["ball"]["position"] = [CANCHA_LARGO - 150.0, CANCHA_ANCHO / 2.0]
+        else:
+            arquero_id = self.arquero_home
+            pateador_id = self.pateadores_away[self.penales_tiro_actual % len(self.pateadores_away)]
+
+            arquero = self.state["players"][arquero_id]
+            pateador = self.state["players"][pateador_id]
+
+            # Patea Away hacia el arco Home (izquierda)
+            arquero["position"] = [20.0, CANCHA_ANCHO / 2.0]
+            pateador["position"] = [180.0, CANCHA_ANCHO / 2.0]
+            self.state["ball"]["position"] = [150.0, CANCHA_ANCHO / 2.0]
+
+        # Inyectar los comportamientos custom para el arquero y pateador de este turno
+        self.bot_scripts[arquero_id] = self.ARQUERO_SCRIPT
+        self.bot_scripts[pateador_id] = self.PATEADOR_SCRIPT
 
     # antes seteaba solo como pausado = false
     def resume(self) -> None:
