@@ -155,6 +155,14 @@ class MatchOrchestrator:
         self.pausa_actual = None
         self.inicio_pausa_real = None
 
+        # resetamos pelota, jugadores y cooldowns
+        self.state["ball"]["position"] = [CANCHA_LARGO / 2.0, CANCHA_ANCHO / 2.0]
+        self.state["ball"]["velocity"] = [0.0, 0.0]
+
+        for pid, player in self.state["players"].items():
+            player["position"] = list(self.pos_iniciales[pid])
+            player["cooldown"] = 0
+
     # antes seteaba solo como pausado = false
     def resume(self) -> None:
         self._finalizar_pausa()
