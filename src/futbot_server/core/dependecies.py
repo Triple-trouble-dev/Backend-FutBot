@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import jwt
 from fastapi import Depends
 from fastapi.security import OAuth2PasswordBearer
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -16,9 +16,9 @@ from futbot_server.core.exceptions import (
     ValidationError,
 )
 from futbot_server.core.security import decode_access_token
-from futbot_server.models import Club, User
+from futbot_server.models import Club, Match, User
 from futbot_server.models.club import LineupPlayer
-from futbot_server.models.enums import LineupRole
+from futbot_server.models.enums import LineupRole, MatchStatus
 from futbot_server.models.player import Player
 from futbot_server.schemas.lineup import LineupSchema
 
@@ -152,3 +152,23 @@ async def get_lineup_players(db: AsyncSession, club: Club, role: LineupRole) -> 
 
     result = await db.execute(filtered_lineup)
     return list(result.scalars().all())
+
+
+# -----
+
+
+async def currently_playing_a_match(db: AsyncSession, club: Club) -> bool:
+    matches_in_course = await db.execute(
+        select(Match)
+        .where(
+            and_(
+                or_(Match.home_club_id == club.id, Match.away_club_id == club.id),
+                Match.status == MatchStatus.IN_PROGRESS,
+            )
+        )
+        .limit(1)
+    )
+    if matches_in_course.scalar_one_or_none() is not None:
+        return True
+    else:
+        return False

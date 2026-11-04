@@ -37,6 +37,7 @@ from futbot_server.services.behaviors import (
     demo_start_service,
     run_demo_task,
     update_behavior_service,
+    update_dt_behavior_service,
 )
 
 # ==========================================================
@@ -975,3 +976,131 @@ async def test_delete_behavior_assigned_to_player() -> None:
 
     mock_db.delete.assert_not_awaited()
     mock_db.commit.assert_not_awaited()
+
+
+# ==========================================================
+# PATCH /dt
+# ==========================================================
+
+
+@pytest.mark.asyncio
+async def test_patch_dt_behavior_returns_200_and_updates_code() -> None:
+    user = User(id="u-1", username="test_user")
+    club = _mock_club("c-1", "u-1")
+
+    # Mock del comportamiento del DT
+    dt_behavior = MagicMock()
+    dt_behavior.club_id = "c-1"
+    dt_behavior.code = "old_code"
+
+    mock_db = AsyncMock()
+    # El servicio hace 2 consultas en este orden: 1° Club, 2° DTBehavior
+    mock_db.execute.side_effect = [
+        _scalar_result(club),
+        _scalar_result(dt_behavior),
+    ]
+
+    # Asumimos que mandas "name" porque tu servicio valida: if data.name is None:
+    payload = {"name": "dt_behavior_name", "code": "move(1, 0)"}
+
+    status_code, _ = await _make_http_request(
+        "PATCH",
+        "/behaviors/dt",
+        json=payload,
+        user=user,
+        mock_db=mock_db,
+    )
+
+    assert status_code == 200
+    assert dt_behavior.code == "move(1, 0)"
+    mock_db.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_update_dt_behavior_not_found() -> None:
+    user = User(id="u-1", username="test_user")
+    club = _mock_club("c-1", "u-1")
+
+    mock_db = AsyncMock()
+    # 1° Club existe, 2° DTBehavior devuelve None
+    mock_db.execute.side_effect = [
+        _scalar_result(club),
+        _scalar_result(None),
+    ]
+
+    data = BehaviorUpdate(name="dt_name", code="move(1, 0)")
+
+    with pytest.raises(NotFoundError) as exc_info:
+        await update_dt_behavior_service(mock_db, data, user)
+
+    assert exc_info.value.status_code == 404
+    assert "El club no tiene un comportamiento de DT asignado" in exc_info.value.message
+    mock_db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_dt_behavior_missing_code_bad_request() -> None:
+    user = User(id="u-1", username="test_user")
+    club = _mock_club("c-1", "u-1")
+    dt_behavior = MagicMock()
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [
+        _scalar_result(club),
+        _scalar_result(dt_behavior),
+    ]
+
+    # Pasamos name=None para disparar el BadRequestError
+    data = BehaviorUpdate(code=None)
+
+    with pytest.raises(BadRequestError) as exc_info:
+        await update_dt_behavior_service(mock_db, data, user)
+
+    assert exc_info.value.status_code == 400
+    assert "Al menos uno de los campos debe ser no nulo" in exc_info.value.message
+    mock_db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_dt_behavior_invalid_code_validation_error() -> None:
+    user = User(id="u-1", username="test_user")
+    club = _mock_club("c-1", "u-1")
+    dt_behavior = MagicMock()
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [
+        _scalar_result(club),
+        _scalar_result(dt_behavior),
+    ]
+
+    # Código con bucle para simular fallo en _validate_behavior_code
+    data = BehaviorUpdate(name="dt_name", code="while True:\n    move(1, 0)")
+
+    with pytest.raises(ValidationError):
+        await update_dt_behavior_service(mock_db, data, user)
+
+    mock_db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_update_dt_behavior_commit_integrity_error_conflict() -> None:
+    user = User(id="u-1", username="test_user")
+    club = _mock_club("c-1", "u-1")
+    dt_behavior = MagicMock()
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [
+        _scalar_result(club),
+        _scalar_result(dt_behavior),
+    ]
+    # Simulamos que falla la base de datos en el commit
+    mock_db.commit = AsyncMock(side_effect=IntegrityError("stmt", {}, Exception()))
+
+    data = BehaviorUpdate(name="dt_name", code="move(1, 0)")
+
+    with pytest.raises(ConflictError) as exc_info:
+        await update_dt_behavior_service(mock_db, data, user)
+
+    assert exc_info.value.status_code == 409
+    assert "No se pudo persistir el nuevo comportamiento" in exc_info.value.message
+    mock_db.rollback.assert_awaited_once()

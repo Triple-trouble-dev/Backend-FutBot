@@ -65,6 +65,15 @@ async def get_behavior(
     return BehaviorResponse.model_validate(behavior)
 
 
+@router.patch("/dt", status_code=200)
+async def patch_dt_behavior(
+    data: BehaviorUpdate,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await update_dt_behavior_service(db, data, current_user)
+
+
 # No se devuelve nada, pero es modificable de ser necesario
 # puedo devolver un response_model = BehaviorResponse
 @router.patch("/{id}", status_code=200)
@@ -75,15 +84,6 @@ async def patch_behavior(
     current_user: User = Depends(get_current_user),
 ) -> None:
     await update_behavior_service(db, id, data, current_user)
-
-
-@router.patch("/dt", status_code=200)
-async def patch_dt_behavior(
-    data: BehaviorUpdate,
-    db: DbSessionDep,
-    current_user: User = Depends(get_current_user),
-) -> None:
-    await update_dt_behavior_service(db, data, current_user)
 
 
 @router.websocket("/{demo_id}/ws/watch")
