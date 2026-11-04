@@ -439,3 +439,11 @@ async def delete_behavior_service(db: AsyncSession, behavior_id: str, current_us
     # con este mismo problema, habria que crear un ticket para resolver
     # race conditions en general
     # Idea de solucion: (por ejemplo with_for_update() al buscar el behavior)
+
+
+async def update_dt_behavior_service(
+    db: AsyncSession,
+    data: BehaviorUpdate,
+    current_user: User,
+) -> None:
+    pass
