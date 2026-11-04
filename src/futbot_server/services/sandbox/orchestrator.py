@@ -76,6 +76,7 @@ class MatchOrchestrator:
         self.engine = Engine(self.state)
         self.penales: bool = penales
         self.fase = "TIEMPO_REGULAR"
+        self.state.setdefault("penalties_score", {"home": 0, "away": 0})
 
         # Tiempo
         self.tps = tps
@@ -192,9 +193,8 @@ class MatchOrchestrator:
                 tiro_terminado = False
                 # Si hay gol, se suma al marcador global y termina el tiro
                 if gol:
-                    self.state["score"][gol] += 1
-                    for callback in self.en_gol:
-                        callback(gol, self.state["score"])
+                    self.state["penalties_score"][gol] += 1
+
                     tiro_terminado = True
 
                 # Si pasan 10 segundos (10 * ticks por segundo) sin gol, es fallo y termina el tiro
@@ -202,28 +202,20 @@ class MatchOrchestrator:
                     tiro_terminado = True
                 if tiro_terminado:
                     self.penales_tiro_actual += 1
-
-                    # Alternamos el equipo que patea
-
                     self.penales_equipo_actual = (
                         "away" if self.penales_equipo_actual == "home" else "home"
                     )
 
-                    # Verificamos si terminaron los 5 tiros por equipo (10 en total)
-
                     if self.penales_tiro_actual >= 10:
-                        # Solo terminamos si la ronda es par (ambos patearon) y se rompió el empate
+                        # Evaluamos la muerte súbita usando el score de penales
+                        penales_home = self.state["penalties_score"]["home"]
+                        penales_away = self.state["penalties_score"]["away"]
 
-                        if (
-                            self.penales_tiro_actual % 2 == 0
-                            and self.state["score"]["home"] != self.state["score"]["away"]
-                        ):
+                        if self.penales_tiro_actual % 2 == 0 and penales_home != penales_away:
                             self.terminado = True
                         else:
-                            # Muerte súbita: siguen pateando de a pares
                             self._preparar_tiro_penal()
                     else:
-                        # Aún dentro de los primeros 10 tiros
                         self._preparar_tiro_penal()
 
             # Control de tiempo

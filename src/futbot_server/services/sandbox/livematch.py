@@ -59,6 +59,7 @@ class MatchController:
             "event": "tick_update",
             "time": state["match_time"],
             "score": state["score"],
+            "penalties_score": state.get("penalties_score"),
             "ball": state["ball"]["position"],
             "players": {pid: p["position"] for pid, p in state["players"].items()},
         }
