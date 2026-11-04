@@ -29,7 +29,7 @@ from futbot_server.schemas.league import (
 )
 from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
 from futbot_server.services.lineup import get_starting_position
-from futbot_server.services.match import update_league_membership
+from futbot_server.services.match import update_club_statistics, update_league_membership
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
 # Deuda tecnica: pasar las funciones auxiliares hacia arriba para que este mas ordenado
@@ -676,7 +676,9 @@ async def run_single_match(match_id: str, match_duration: int) -> None:
         match.away_score = orchestrator.state["score"]["away"]
         match.match_time = orchestrator.state["match_time"]
 
+        # Actualizar membership y stats
         await update_league_membership(db, match)
+        await update_club_statistics(db, match)
         await db.commit()
 
 

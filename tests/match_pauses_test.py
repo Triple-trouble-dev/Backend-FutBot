@@ -12,6 +12,7 @@ PAUSE_DURATION_SECONDS = 0.3
 SLEEP_GRANULARITY_SECONDS = 0.2  # the pause loop sleeps 0.1s between checks
 
 
+# -------------------------------------------------------------------------------------
 def build_match_state():
     return {
         "match_time": 0.0,
@@ -23,6 +24,7 @@ def build_match_state():
     }
 
 
+# -------------------------------------------------------------------------------------
 def build_pause_recording():
     return {
         "events": [],
@@ -34,6 +36,7 @@ def build_pause_recording():
     }
 
 
+# -------------------------------------------------------------------------------------
 def record_pause_events(orchestrator, recorded_pauses):
     def on_pause_event(reason, is_pause_start):
         current_time = time.perf_counter()
@@ -50,6 +53,7 @@ def record_pause_events(orchestrator, recorded_pauses):
     orchestrator.en_pausa.append(on_pause_event)
 
 
+# -------------------------------------------------------------------------------------
 # Cuando un test declara un parámetro con el mismo nombre que una fixture,
 # pytest ejecuta la fixture antes del test y le pasa el resultado. no son tests,
 # son piezas que los tests piden por nombre como parámetro.
@@ -60,6 +64,7 @@ def recorded_pauses(orchestrator):
     return pause_recording
 
 
+# -------------------------------------------------------------------------------------
 @pytest.fixture
 def orchestrator():
     with patch("futbot_server.services.sandbox.orchestrator.Engine"):
@@ -72,6 +77,7 @@ def orchestrator():
         )
 
 
+# -------------------------------------------------------------------------------------
 @pytest.fixture
 def controller(orchestrator):
     match_controller = MatchController(orchestrator)
@@ -79,6 +85,7 @@ def controller(orchestrator):
     return match_controller
 
 
+# -------------------------------------------------------------------------------------
 def test_pauses_are_scheduled_at_distinct_ticks_with_reason(orchestrator):
     assert orchestrator.pausas == {
         30: "PRIMER_COOLING_BREAK",
@@ -87,6 +94,7 @@ def test_pauses_are_scheduled_at_distinct_ticks_with_reason(orchestrator):
     }
 
 
+# -------------------------------------------------------------------------------------
 def test_check_pauses_starts_pause_and_notifies(orchestrator, recorded_pauses):
     orchestrator.tick_actual = 60
     orchestrator._check_pausas()
@@ -96,6 +104,7 @@ def test_check_pauses_starts_pause_and_notifies(orchestrator, recorded_pauses):
     assert recorded_pauses["events"] == [("ENTRETIEMPO", True)]
 
 
+# -------------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_automatic_pauses_have_same_length_and_do_not_count_as_match_time(
     orchestrator, recorded_pauses
@@ -116,6 +125,7 @@ async def test_automatic_pauses_have_same_length_and_do_not_count_as_match_time(
     assert orchestrator.terminado is True
 
 
+# -------------------------------------------------------------------------------------
 def test_pause_end_includes_substitutions(orchestrator, controller):
     controller.handle_substitute_player("home", "7", "12", {"pacss": {}, "script": "pass"})
 
@@ -137,9 +147,76 @@ def test_pause_end_includes_substitutions(orchestrator, controller):
     assert "7" not in orchestrator.state["players"]
 
 
+# -------------------------------------------------------------------------------------
 def test_pause_end_without_changes_sends_empty_list(controller):
     controller.on_pause("PRIMER_COOLING_BREAK", False)
 
     payload = controller.ws_manager.broadcast.call_args[0][0]
     assert payload["event"] == "match_pause_ended"
     assert payload["news_lineups"] == []
+
+
+# -------------------------------------------------------------------------------------
+def test_finalizar_pausa_resets_ball_to_center(orchestrator):
+    orchestrator.pausado = True
+    orchestrator.pausa_actual = "ENTRETIEMPO"
+
+    orchestrator.state["ball"]["position"] = [120.0, 45.0]
+    orchestrator.state["ball"]["velocity"] = [3.0, -2.0]
+
+    orchestrator._finalizar_pausa()
+
+    assert orchestrator.state["ball"]["position"] == [500.0, 300.0]
+    assert orchestrator.state["ball"]["velocity"] == [0.0, 0.0]
+
+
+# -------------------------------------------------------------------------------------
+def test_finalizar_pausa_resets_player_to_initial_position(orchestrator):
+    orchestrator.pausado = True
+    orchestrator.pausa_actual = "ENTRETIEMPO"
+
+    orchestrator.state["players"]["7"]["position"] = [999.0, 1.0]
+
+    orchestrator._finalizar_pausa()
+
+    assert orchestrator.state["players"]["7"]["position"] == [100.0, 300.0]
+
+
+# -------------------------------------------------------------------------------------
+def test_finalizar_pausa_resets_cooldowns(orchestrator):
+    orchestrator.pausado = True
+    orchestrator.pausa_actual = "ENTRETIEMPO"
+
+    orchestrator.state["players"]["7"]["cooldown"] = 12
+
+    orchestrator._finalizar_pausa()
+
+    assert orchestrator.state["players"]["7"]["cooldown"] == 0
+
+
+# -------------------------------------------------------------------------------------
+def test_finalizar_pausa_resets_position_using_copy_not_reference(orchestrator):
+    # el test verifica si pisar la posicion actual
+    # del jugador afecta la posicion inicial (no deberia)
+    orchestrator.pausado = True
+    orchestrator.pausa_actual = "ENTRETIEMPO"
+    orchestrator.state["players"]["7"]["position"] = [999.0, 1.0]
+
+    orchestrator._finalizar_pausa()
+    orchestrator.state["players"]["7"]["position"][0] = 777.0
+
+    assert orchestrator.pos_iniciales["7"] == [100.0, 300.0]
+
+
+# -------------------------------------------------------------------------------------
+def test_finalizar_pausa_does_nothing_if_no_pausa_actual(orchestrator):
+    orchestrator.pausado = False
+    orchestrator.pausa_actual = None
+
+    original_ball_position = list(orchestrator.state["ball"]["position"])
+    original_player_position = list(orchestrator.state["players"]["7"]["position"])
+
+    orchestrator._finalizar_pausa()
+
+    assert orchestrator.state["ball"]["position"] == original_ball_position
+    assert orchestrator.state["players"]["7"]["position"] == original_player_position

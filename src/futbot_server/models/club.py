@@ -12,6 +12,7 @@ from futbot_server.models.enums import LineupRole
 
 if TYPE_CHECKING:
     from .behavior import Behavior
+    from .competition import ClubStatistics
     from .player import Player
     from .user import User
 
@@ -93,4 +94,11 @@ class Club(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     behaviors: Mapped[list["Behavior"]] = relationship(
         "Behavior", back_populates="club", cascade="all, delete-orphan"
+    )
+
+    statistics: Mapped["ClubStatistics"] = relationship(
+        "ClubStatistics",
+        back_populates="club",
+        uselist=False,
+        cascade="all, delete-orphan",
     )

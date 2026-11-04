@@ -11,7 +11,12 @@ from futbot_server.core.dependecies import get_club_from_user
 from futbot_server.core.exceptions import NotFoundError
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.club import Lineup, LineupPlayer
-from futbot_server.models.competition import LeagueMembership, Match
+from futbot_server.models.competition import (
+    ClubStatistics,
+    League,
+    LeagueMembership,
+    Match,
+)
 from futbot_server.models.enums import (
     LineupRole,
     MatchStatus,
@@ -98,8 +103,10 @@ async def run_match_task(
         # Actualizo LeagueMembership
         await update_league_membership(db, final_match)
 
-        await db.commit()
+        # Actualizo stats
+        await update_club_statistics(db, final_match)
 
+        await db.commit()
         await mark_match_as_finished_service(db, match_id)
 
     del active_matches[match_id]
@@ -396,3 +403,66 @@ async def update_league_membership(db: AsyncSession, match: Match) -> None:
     _aply_points(home_membership, points_from_match_home)
 
     _aply_points(away_membership, points_from_match_away)
+
+
+# -------- Auxiliares para actualizar ClubStatistics al terminar un partido ------
+
+
+def _aply_statistics(modified: ClubStatistics, modifier: PointsFromMatch) -> None:
+    modified.matches_played += 1
+    modified.points += modifier.points
+    modified.wins += modifier.wins
+    modified.draws += modifier.draws
+    modified.losses += modifier.losses
+    modified.goals_for += modifier.goals_for
+    modified.goals_against += modifier.goals_against
+    modified.penalty_goals_for += modifier.penalty_goals_for
+    modified.penalty_goals_against += modifier.penalty_goals_agains
+
+
+# Funcion que obtiene ClubStatistics, y las actualiza,
+# sin guardarlas en la base de datos
+async def update_club_statistics(db: AsyncSession, match: Match) -> None:
+
+    if match.type != MatchType.LEAGUE or match.league_id is None:
+        return  # Los amistosos no cuentan
+
+    league = await db.get(League, match.league_id)
+    if league is None:
+        raise NotFoundError("No se ha encontrado la liga")
+
+    if league.is_private:
+        return  # Ligas privadas tampoco cuentan
+
+    # Clubs (los dos clubs a los que tengo que actualizarle las stats)
+    clubs_ids_list = [match.home_club_id, match.away_club_id]
+
+    # Obtengo el stat del club home y el club away, es una lista de dos elementos
+    stats_list = (
+        (
+            await db.execute(
+                select(ClubStatistics)
+                .where(ClubStatistics.club_id.in_(clubs_ids_list))
+                .order_by(ClubStatistics.club_id)  # siempre en el mismo orden para evitar deadlock
+                .with_for_update()  # Para evitar condiciones de carrera
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    # diccionario club.id -> stat del club
+    by_club: dict[str, ClubStatistics] = {s.club_id: s for s in stats_list}
+
+    if match.home_club_id not in by_club or match.away_club_id not in by_club:
+        raise NotFoundError("No se han encontrado las estadisticas de alguno de los clubes")
+
+    home_points = _calculate_match_points(
+        match.home_score, match.away_score, match.home_penalty_score, match.away_penalty_score
+    )
+    away_points = _calculate_match_points(
+        match.away_score, match.home_score, match.away_penalty_score, match.home_penalty_score
+    )
+
+    _aply_statistics(by_club[match.home_club_id], home_points)
+    _aply_statistics(by_club[match.away_club_id], away_points)

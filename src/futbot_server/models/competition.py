@@ -97,6 +97,31 @@ class LeagueMembership(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     lineup: Mapped["Lineup"] = relationship("Lineup")
 
 
+# Tabla estadisticas de club
+class ClubStatistics(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "clubs_statistics"
+
+    club_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("clubs.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+    )
+
+    # Solo de ligas publicas
+    points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    matches_played: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    wins: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    draws: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    losses: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    goals_for: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    goals_against: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    penalty_goals_for: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    penalty_goals_against: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    club: Mapped["Club"] = relationship("Club", back_populates="statistics")
+
+
 #   Tabla Partidos
 class Match(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     __tablename__ = "matches"

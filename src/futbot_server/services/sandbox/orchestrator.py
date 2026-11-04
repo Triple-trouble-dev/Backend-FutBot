@@ -293,6 +293,14 @@ class MatchOrchestrator:
         self.pausa_actual = None
         self.inicio_pausa_real = None
 
+        # resetamos pelota, jugadores y cooldowns
+        self.state["ball"]["position"] = [CANCHA_LARGO / 2.0, CANCHA_ANCHO / 2.0]
+        self.state["ball"]["velocity"] = [0.0, 0.0]
+
+        for pid, player in self.state["players"].items():
+            player["position"] = list(self.pos_iniciales[pid])
+            player["cooldown"] = 0
+
     def _setup_penales_roles(self) -> None:
         home_players = [pid for pid, p in self.state["players"].items() if p["team"] == "home"]
         away_players = [pid for pid, p in self.state["players"].items() if p["team"] == "away"]
