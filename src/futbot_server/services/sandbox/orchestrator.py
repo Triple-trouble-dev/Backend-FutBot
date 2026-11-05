@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .engine import CANCHA_ANCHO, CANCHA_LARGO, PELOTA_RADIO, Engine
-from .evaluator import run_script
+from .evaluator import run_dt_script, run_script
 
 
 class MatchOrchestrator:
@@ -12,6 +12,7 @@ class MatchOrchestrator:
         self,
         match_state: dict[str, Any],
         bot_scripts: dict[str, str],
+        dt_scripts: dict[str, str] | None = None,
         tps: int = 30,
         duracion: int = 300,
         duracion_pausas: float = 30.0,
@@ -20,6 +21,8 @@ class MatchOrchestrator:
         self.state = match_state
         self.bot_scripts = bot_scripts
         self.engine = Engine(self.state)
+        self.dt_scripts = dt_scripts or {}
+        self.dts_active: dict[str, bool] = {"home": False, "away": False}
 
         # Tiempo
         self.tps = tps
@@ -57,6 +60,10 @@ class MatchOrchestrator:
         self.en_gol: list[Callable[[str, dict[str, int]], None]] = []
         self.en_pausa: list[Callable[[str, bool], None]] = []
 
+        # Callbacks para el DT
+        self.en_dt_sub: list[Callable[[str, str, str, dict[str, Any]], None]] = []
+        self.en_dt_behavior: list[Callable[[str, str], None]] = []
+
     async def run(self) -> None:
 
         while self.tick_actual < self.ticks_totales:
@@ -67,6 +74,8 @@ class MatchOrchestrator:
 
             # Interesante: perf_counter por exactitud, viene de performance
             loop_start = time.perf_counter()
+
+            self._process_dts()
 
             acciones_tick: dict[str, dict[str, Any]] = {}
             for bot_id, code in self.bot_scripts.items():
@@ -162,6 +171,36 @@ class MatchOrchestrator:
         for pid, player in self.state["players"].items():
             player["position"] = list(self.pos_iniciales[pid])
             player["cooldown"] = 0
+
+    def toggle_dt(self, team: str, active: bool) -> None:
+        """Prende o apaga el DT sin perder su código original."""
+        self.dts_active[team] = active
+
+    def _process_dts(self) -> None:
+        """Evalúa los scripts de los DT y despacha sus acciones."""
+        for team, code in self.dt_scripts.items():
+            # Si el DT de este equipo está apagado, lo salteamos ahorrando CPU
+            if not self.dts_active.get(team, False):
+                continue
+
+            # Ejecutamos el sandbox del DT
+            dt_actions = run_dt_script(code, team, self.state)
+
+            for sub in dt_actions.get("substitutions", []):
+                for sub_cb in self.en_dt_sub:
+                    sub_cb(team, sub["out_id"], sub["in_id"], sub["in_data"])
+
+            for beh in dt_actions.get("behavior_changes", []):
+                for beh_cb in self.en_dt_behavior:
+                    beh_cb(beh["bot_id"], beh["new_script"])
+
+    def set_dt_script(self, team: str, script: str | None) -> None:
+        """Habilita (actualiza el código) o deshabilita (elimina) el DT de un equipo."""
+        if script:
+            self.dt_scripts[team] = script
+        else:
+            # Si recibe None o string vacío, eliminamos la key para no procesarlo
+            self.dt_scripts.pop(team, None)
 
     # antes seteaba solo como pausado = false
     def resume(self) -> None:

@@ -283,7 +283,9 @@ async def create_demo_service(db: AsyncSession, behavior_id: str) -> str:
         "players": player,
     }
 
-    orchestrator = MatchOrchestrator(state, scripts, tps=30, duracion=100, con_pausas=False)
+    orchestrator = MatchOrchestrator(
+        state, scripts, tps=30, duracion=100, con_pausas=False, dt_scripts=None
+    )
     controller = MatchController(orchestrator)
 
     demo_id_str = secrets.token_urlsafe(12)

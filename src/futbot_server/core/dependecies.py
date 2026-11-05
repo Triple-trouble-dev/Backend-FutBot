@@ -17,6 +17,7 @@ from futbot_server.core.exceptions import (
 )
 from futbot_server.core.security import decode_access_token
 from futbot_server.models import Club, Match, User
+from futbot_server.models.behavior import DTBehavior
 from futbot_server.models.club import LineupPlayer
 from futbot_server.models.enums import LineupRole, MatchStatus
 from futbot_server.models.player import Player
@@ -172,3 +173,28 @@ async def currently_playing_a_match(db: AsyncSession, club: Club) -> bool:
         return True
     else:
         return False
+
+
+# ----
+
+
+# ----------Auxiliar para dt------------------
+async def get_match_dt_behaviors(
+    db: AsyncSession, home_club_id: str, away_club_id: str
+) -> dict[str, str]:
+    # 1. Buscamos ambos DTBehaviors en una sola consulta
+    stmt = select(DTBehavior).where(DTBehavior.club_id.in_([home_club_id, away_club_id]))
+    result = await db.execute(stmt)
+    dt_behaviors = result.scalars().all()
+
+    # 2. Inicializamos el diccionario (puedes poner un string vacío por si un club no tiene DT)
+    dt_codes: dict[str, str] = {"home": "", "away": ""}
+
+    # 3. Llenamos el diccionario verificando a qué club pertenece cada código
+    for dtb in dt_behaviors:
+        if dtb.club_id == home_club_id:
+            dt_codes["home"] = dtb.code
+        elif dtb.club_id == away_club_id:
+            dt_codes["away"] = dtb.code
+
+    return dt_codes

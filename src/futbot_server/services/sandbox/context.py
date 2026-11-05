@@ -94,9 +94,13 @@ class DTContext:
         self, out_id: str, in_id: str, pacss: dict[str, int], script: str
     ) -> None:
         """Solicita un cambio de jugador. Se encolará para el próximo parate."""
-        self.substitutions.append(
-            {"out_id": out_id, "in_id": in_id, "in_data": {"pacss": pacss, "script": script}}
-        )
+        player = self.match_state["players"].get(out_id)
+
+        # Validamos que el jugador a sacar exista y pertenezca al equipo del DT
+        if player and player["team"] == self.team:
+            self.substitutions.append(
+                {"out_id": out_id, "in_id": in_id, "in_data": {"pacss": pacss, "script": script}}
+            )
 
     def change_behavior(self, bot_id: str, new_script: str) -> None:
         """Cambia el código (comportamiento) de un jugador en tiempo real."""

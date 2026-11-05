@@ -7,7 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from futbot_server.core.database import AsyncSessionLocal
-from futbot_server.core.dependecies import calculate_pagination, get_club_from_user, validate_lineup
+from futbot_server.core.dependecies import (
+    calculate_pagination,
+    get_club_from_user,
+    get_match_dt_behaviors,
+    validate_lineup,
+)
 from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
@@ -651,6 +656,8 @@ async def run_single_match(match_id: str, match_duration: int) -> None:
             Match,
             match_id,
             options=[
+                selectinload(Match.home_club_id),
+                selectinload(Match.away_club_id),
                 selectinload(Match.home_lineup)
                 .selectinload(Lineup.lineup_players)
                 .selectinload(LineupPlayer.player),
@@ -664,7 +671,12 @@ async def run_single_match(match_id: str, match_duration: int) -> None:
             logger.error("Match %s no encontrado al intentar arrancarlo", match_id)
             return
         state, bot_scripts = build_match_state(match)
-        orchestrator = MatchOrchestrator(state, bot_scripts, tps=30, duracion=match_duration)
+
+        dt_codes = await get_match_dt_behaviors(db, match.home_club_id, match.away_club_id)
+
+        orchestrator = MatchOrchestrator(
+            state, bot_scripts, tps=30, duracion=match_duration, dt_scripts=dt_codes
+        )
 
         match.status = MatchStatus.IN_PROGRESS
         await db.commit()
