@@ -54,12 +54,13 @@ async def _noop_refresh(obj):
         obj.club_id = obj.club.id
 
 
-def _mock_behavior(behavior_id: str, club_id: str) -> MagicMock:
+def _mock_behavior(behavior_id: str, club_id: str, default: bool = False) -> MagicMock:
     behavior = MagicMock()
     behavior.id = behavior_id
     behavior.club_id = club_id
     behavior.name = "behavior_alpha"
     behavior.code = "return ATTACK"
+    behavior.default = default
     return behavior
 
 
@@ -677,6 +678,20 @@ async def test_update_behavior_match_in_progress_conflict() -> None:
     mock_db.commit.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_update_behavior_default_bad_request() -> None:
+    user = User(id="u-1", username="test_user")
+    default_behavior = _mock_behavior("b-1", "c-1", default=True)
+    mock_db = _make_update_db(default_behavior, _mock_club("c-1", "u-1"))
+
+    with pytest.raises(BadRequestError) as exc_info:
+        await update_behavior_service(mock_db, "b-1", BehaviorUpdate(name="nuevo_nombre"), user)
+
+    assert exc_info.value.status_code == 400
+    assert "No se puede editar un comportamiento default" in exc_info.value.message
+    mock_db.commit.assert_not_awaited()
+
+
 # ==========================================================
 # POST /behavior/{behavior_id}/simulate
 # ==========================================================
@@ -973,5 +988,22 @@ async def test_delete_behavior_assigned_to_player() -> None:
     with pytest.raises(ConflictError):
         await delete_behavior_service(mock_db, "b-1", user)
 
+    mock_db.delete.assert_not_awaited()
+    mock_db.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_behavior_default_bad_request() -> None:
+    user = User(id="u-1", username="test_user")
+    default_behavior = _mock_behavior("b-1", "c-1", default=True)
+
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [_club_result(default_behavior)]
+
+    with pytest.raises(BadRequestError) as exc_info:
+        await delete_behavior_service(mock_db, "b-1", user)
+
+    assert exc_info.value.status_code == 400
+    assert "No se puede editar un comportamiento default" in exc_info.value.message
     mock_db.delete.assert_not_awaited()
     mock_db.commit.assert_not_awaited()
