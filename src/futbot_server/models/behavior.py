@@ -4,7 +4,7 @@ Modelado de entidades: Behaviors.
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from futbot_server.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -27,6 +27,7 @@ class Behavior(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     name: Mapped[str] = mapped_column(String(50), nullable=False)
     code: Mapped[str] = mapped_column(Text, nullable=False)
+    default: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
     club: Mapped["Club"] = relationship("Club", back_populates="behaviors")
     players: Mapped[list["Player"]] = relationship("Player", back_populates="behavior")
