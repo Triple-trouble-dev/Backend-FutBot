@@ -213,6 +213,7 @@ class MatchOrchestrator:
 
                         if self.penales_tiro_actual % 2 == 0 and penales_home != penales_away:
                             self.terminado = True
+                            break
                         else:
                             self._preparar_tiro_penal()
                     else:
