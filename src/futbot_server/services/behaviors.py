@@ -25,7 +25,7 @@ from futbot_server.core.exceptions import (
 from futbot_server.models.behavior import Behavior, DTBehavior
 from futbot_server.models.club import Club
 from futbot_server.models.competition import Match
-from futbot_server.models.enums import MatchStatus
+from futbot_server.models.enums import MatchStatus, OnboardingState
 from futbot_server.models.player import Player
 from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
@@ -152,6 +152,11 @@ async def create_behavior(db: AsyncSession, data: BehaviorCreate, current_user: 
         .limit(1)  # Es para devolver al menos una fila, no traerme todo, que no hace falta
     )
 
+    default = False
+
+    if current_user.onboarding_status != OnboardingState.COMPLETED:
+        default = True
+
     if match_in_progress.scalar_one_or_none() is not None:
         raise ConflictError("No se puede crear un comportamiento mientras hay un partido en curso")
 
@@ -175,6 +180,7 @@ async def create_behavior(db: AsyncSession, data: BehaviorCreate, current_user: 
         name=data.name,
         code=data.code,
         club=club,
+        default=default,
     )
     db.add(new_Behavior)
 
@@ -345,6 +351,9 @@ async def update_behavior_service(
     if behavior is None:
         raise NotFoundError(message="El comportamiento que trata de editar no existe")
 
+    if behavior.default:
+        raise BadRequestError(message="No se puede editar un comportamiento default")
+
     # El usuario es dueño del behavior
     # Obtengo el club del behavior y comparo con el club del user
     user_club = await get_club_for_owner(db, behavior.club_id, current_user)
@@ -414,6 +423,9 @@ async def delete_behavior_service(db: AsyncSession, behavior_id: str, current_us
     behavior = await _get_behavior_from_behavior_id(
         db, behavior_id, "El comportamiento que trata de eliminar no existe"
     )
+
+    if behavior.default:
+        raise BadRequestError(message="No se puede editar un comportamiento default")
 
     # El usuario es dueño del comportamiento
     user_club = await get_club_for_owner(db, behavior.club_id, current_user)
