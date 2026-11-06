@@ -45,6 +45,9 @@ class MatchController:
         self.orchestrator.en_gol.append(self.on_goal)
         self.orchestrator.en_pausa.append(self.on_pause)
 
+        self.orchestrator.en_dt_sub.append(self.handle_substitute_player)
+        self.orchestrator.en_dt_behavior.append(self.handle_change_behavior)
+
     def _fire_event(self, coro: Coroutine[Any, Any, None]) -> None:
         """Despacha la tarea asíncrona de forma segura tanto en prod como en tests."""
         try:
@@ -59,6 +62,7 @@ class MatchController:
             "event": "tick_update",
             "time": state["match_time"],
             "score": state["score"],
+            "penalties_score": state.get("penalties_score"),
             "ball": state["ball"]["position"],
             "players": {pid: p["position"] for pid, p in state["players"].items()},
         }
@@ -138,3 +142,7 @@ class MatchController:
     def handle_resume(self) -> None:
         self._fire_event(self.ws_manager.broadcast({"event": "match_resume"}))
         self.orchestrator.resume()
+
+    def handle_toggle_dt(self, team: str, active: bool) -> None:
+        """Alterna el estado del DT (prendido/apagado)."""
+        self.orchestrator.toggle_dt(team, active)

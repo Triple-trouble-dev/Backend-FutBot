@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from futbot_server.core.dependecies import (
     calculate_pagination,
+    currently_playing_a_match,
     get_club_for_owner,
     get_club_from_user,
 )
@@ -21,7 +22,8 @@ from futbot_server.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
-from futbot_server.models.behavior import Behavior
+from futbot_server.models.behavior import Behavior, DTBehavior
+from futbot_server.models.club import Club
 from futbot_server.models.competition import Match
 from futbot_server.models.enums import MatchStatus, OnboardingState
 from futbot_server.models.player import Player
@@ -30,6 +32,7 @@ from futbot_server.schemas.behaviors import (
     BehaviorCreate,
     BehaviorResponseItem,
     BehaviorUpdate,
+    DTBehaviorResponse,
     PaginatedBehaviorResponse,
     PaginationMeta,
 )
@@ -287,7 +290,9 @@ async def create_demo_service(db: AsyncSession, behavior_id: str) -> str:
         "players": player,
     }
 
-    orchestrator = MatchOrchestrator(state, scripts, tps=30, duracion=100, con_pausas=False)
+    orchestrator = MatchOrchestrator(
+        state, scripts, tps=30, duracion=100, con_pausas=False, dt_scripts=None
+    )
     controller = MatchController(orchestrator)
 
     demo_id_str = secrets.token_urlsafe(12)
@@ -359,17 +364,9 @@ async def update_behavior_service(
         raise BadRequestError(message="Al menos uno de los campos debe ser no nulo")
 
     # No hay partido en curso
-    matchs_in_course = await db.execute(
-        select(Match)
-        .where(
-            and_(
-                or_(Match.home_club_id == user_club.id, Match.away_club_id == user_club.id),
-                Match.status == MatchStatus.IN_PROGRESS,
-            )
-        )
-        .limit(1)
-    )
-    if matchs_in_course.scalar_one_or_none() is not None:
+    playing_match = await currently_playing_a_match(db, user_club)
+
+    if playing_match:
         raise ConflictError(message="No se pueden editar comportamientos con partidos en curso")
 
     # El comportamiento no esta asignado a ningun jugador
@@ -451,3 +448,67 @@ async def delete_behavior_service(db: AsyncSession, behavior_id: str, current_us
     # con este mismo problema, habria que crear un ticket para resolver
     # race conditions en general
     # Idea de solucion: (por ejemplo with_for_update() al buscar el behavior)
+
+
+async def get_dt_behavior_service(
+    db: AsyncSession,
+    current_user: User,
+) -> DTBehaviorResponse:
+    club_r = await db.execute(select(Club).where(Club.owner_id == current_user.id))
+    club = club_r.scalar_one_or_none()
+
+    if club is None:
+        raise NotFoundError(message="El usuario no tiene un club")
+
+    dt_behavior_r = await db.execute(select(DTBehavior).where(DTBehavior.club_id == club.id))
+    dt_behavior = dt_behavior_r.scalar_one_or_none()
+
+    if dt_behavior is None:
+        data = BehaviorUpdate(code="pass")
+        await update_dt_behavior_service(db=db, data=data, current_user=current_user)
+
+        return DTBehaviorResponse(club_id=club.id, code=data.code)
+
+    else:
+        return DTBehaviorResponse.model_validate(dt_behavior)
+
+
+async def update_dt_behavior_service(
+    db: AsyncSession,
+    data: BehaviorUpdate,
+    current_user: User,
+) -> None:
+    club_r = await db.execute(select(Club).where(Club.owner_id == current_user.id))
+    club = club_r.scalar_one_or_none()
+
+    if club is None:
+        raise NotFoundError(message="El usuario no tiene un club")
+
+    dt_behavior_r = await db.execute(select(DTBehavior).where(DTBehavior.club_id == club.id))
+    dt_behavior = dt_behavior_r.scalar_one_or_none()
+
+    if data.code is not None:
+        try:
+            _validate_behavior_code(data.code)
+        except (SyntaxError, ValueError) as e:
+            raise ValidationError(message=str(e)) from None
+
+    else:
+        raise BadRequestError(message="El campo de codigo no puede ser nulo")
+
+    if dt_behavior is None:
+        new_DTBehavior = DTBehavior(
+            club_id=club.id,
+            code=data.code,
+            club=club,
+        )
+        db.add(new_DTBehavior)
+
+    else:
+        dt_behavior.code = data.code
+
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise ConflictError("No se pudo persistir el nuevo comportamiento") from None
