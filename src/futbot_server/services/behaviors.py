@@ -463,18 +463,25 @@ async def update_dt_behavior_service(
     dt_behavior_r = await db.execute(select(DTBehavior).where(DTBehavior.club_id == club.id))
     dt_behavior = dt_behavior_r.scalar_one_or_none()
 
-    if dt_behavior is None:
-        raise NotFoundError(message="El club no tiene un comportamiento de DT asignado")
-
     if data.code is not None:
         try:
             _validate_behavior_code(data.code)
         except (SyntaxError, ValueError) as e:
             raise ValidationError(message=str(e)) from None
-        dt_behavior.code = data.code
 
     else:
-        raise BadRequestError(message="Al menos uno de los campos debe ser no nulo")
+        raise BadRequestError(message="El campo de codigo no puede ser nulo")
+
+    if dt_behavior is None:
+        new_DTBehavior = DTBehavior(
+            club_id=club.id,
+            code=data.code,
+            club=club,
+        )
+        db.add(new_DTBehavior)
+
+    else:
+        dt_behavior.code = data.code
 
     try:
         await db.commit()

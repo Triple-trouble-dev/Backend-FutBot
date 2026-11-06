@@ -1049,28 +1049,6 @@ async def test_patch_dt_behavior_returns_200_and_updates_code() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_dt_behavior_not_found() -> None:
-    user = User(id="u-1", username="test_user")
-    club = _mock_club("c-1", "u-1")
-
-    mock_db = AsyncMock()
-    # 1° Club existe, 2° DTBehavior devuelve None
-    mock_db.execute.side_effect = [
-        _scalar_result(club),
-        _scalar_result(None),
-    ]
-
-    data = BehaviorUpdate(name="dt_name", code="move(1, 0)")
-
-    with pytest.raises(NotFoundError) as exc_info:
-        await update_dt_behavior_service(mock_db, data, user)
-
-    assert exc_info.value.status_code == 404
-    assert "El club no tiene un comportamiento de DT asignado" in exc_info.value.message
-    mock_db.commit.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_update_dt_behavior_missing_code_bad_request() -> None:
     user = User(id="u-1", username="test_user")
     club = _mock_club("c-1", "u-1")
