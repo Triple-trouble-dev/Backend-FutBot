@@ -10,6 +10,7 @@ from futbot_server.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from futbot_server.core.websockets import ws_manager
 from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.competition import Match
 from futbot_server.models.enums import FriendlyStatus, LineupRole, MatchType
@@ -28,6 +29,7 @@ from futbot_server.schemas.friendlies import (
     ResolveFriendlyRequest,
     ResolveFriendlyResponse,
 )
+from futbot_server.schemas.inbox import InboxItemType
 from futbot_server.schemas.match import MatchCreatePayload
 from futbot_server.services.lineup import get_starting_position
 from futbot_server.services.match import create_match_service
@@ -110,6 +112,18 @@ async def create_friendly_service(
 
     await db.commit()
     await db.refresh(invite)
+
+    await ws_manager.send_personal_message(
+        invite.opponent_id,
+        {
+            "event": "INBOX_NEW",
+            "data": {
+                "id": str(invite.id),
+                "type": InboxItemType.FRIENDLY_INVITE.value,
+                "status": invite.status.value,
+            },
+        },
+    )
 
     return FriendlyCreateResponse(
         id=str(invite.id),
@@ -407,6 +421,19 @@ async def resolve_friendly(
         sender_id=invite.sender_id,
         opponent_id=invite.opponent_id,
         match_id=invite.match_id,
+    )
+
+    await ws_manager.send_personal_message(
+        invite.sender_id,
+        {
+            "event": "INBOX_UPDATE",
+            "data": {
+                "id": str(invite.id),
+                "type": InboxItemType.FRIENDLY_INVITE.value,
+                "status": invite.status.value,
+                "match_id": invite.match_id,
+            },
+        },
     )
 
     return friendly_response

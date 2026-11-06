@@ -10,6 +10,7 @@ from futbot_server.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from futbot_server.core.websockets import ws_manager
 from futbot_server.models import FriendRequest, Friendship, User
 from futbot_server.models.enums import RequestStatus
 from futbot_server.schemas.friends import (
@@ -17,6 +18,7 @@ from futbot_server.schemas.friends import (
     FriendSearchItem,
     FriendSearchResponse,
 )
+from futbot_server.schemas.inbox import InboxItemType
 
 
 async def search_friends(
@@ -112,6 +114,18 @@ async def respond_friend_request(
     await db.commit()
     await db.refresh(friend_request)
 
+    await ws_manager.send_personal_message(
+        friend_request.sender_id,
+        {
+            "event": "INBOX_UPDATE",
+            "data": {
+                "id": str(friend_request.id),
+                "type": InboxItemType.FRIEND_REQUEST.value,
+                "status": friend_request.status.value,
+            },
+        },
+    )
+
     return FriendRequestResponse(
         sender_id=friend_request.sender_id,
         receiver_id=friend_request.receiver_id,
@@ -183,5 +197,17 @@ async def generate_friend_request(
     db.add(new_friend_request)
     await db.commit()
     await db.refresh(new_friend_request)
+
+    await ws_manager.send_personal_message(
+        new_friend_request.receiver_id,
+        {
+            "event": "INBOX_NEW",
+            "data": {
+                "id": str(new_friend_request.id),
+                "type": InboxItemType.FRIEND_REQUEST.value,
+                "status": new_friend_request.status.value,
+            },
+        },
+    )
 
     return new_friend_request
