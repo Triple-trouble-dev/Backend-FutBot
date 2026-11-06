@@ -271,7 +271,7 @@ async def get_club_service(db: AsyncSession, club_id: str, current_user: User) -
         matches_played = stats.matches_played
         wins = stats.wins
         losses = stats.losses
-        draws = matches_played - wins - losses
+        draws = stats.draws
         goals_scored = stats.goals_for
         goals_conceded = stats.goals_against
 
