@@ -22,6 +22,7 @@ from futbot_server.models.player import Player
 from futbot_server.models.user import User
 from futbot_server.schemas.club import (
     ClubCreate,
+    GetClubResponse,
     GetMatchHistoryItemResponse,
     MatchResult,
     OpponentClub,
@@ -246,3 +247,51 @@ async def get_match_history_from_club_endpoint(
         )
 
     return PaginatedMatchHistoryResponse(items=items_response, total_pages=page_calc.total_pages)
+
+
+# ------------------------------------------------------------
+async def get_club_service(db: AsyncSession, club_id: str, current_user: User) -> GetClubResponse:
+    club = await db.get(Club, club_id)
+    if club is None:
+        raise NotFoundError(message="Club no encontrado")
+
+    stats = (
+        await db.execute(select(ClubStatistics).where(ClubStatistics.club_id == club_id))
+    ).scalar_one_or_none()
+
+    if stats is None:
+        matches_played = 0
+        wins = 0
+        draws = 0
+        losses = 0
+        goals_scored = 0
+        goals_conceded = 0
+
+    else:
+        matches_played = stats.matches_played
+        wins = stats.wins
+        losses = stats.losses
+        draws = matches_played - wins - losses
+        goals_scored = stats.goals_for
+        goals_conceded = stats.goals_against
+
+    win_rate = (wins / matches_played) if matches_played > 0 else 0.0
+    user_club_id = current_user.club.id if current_user.club else None
+
+    club_return = GetClubResponse(
+        id=club.id,
+        name=club.name,
+        avatar_url=club.avatar_url,
+        primary_color=club.primary_color,
+        secondary_color=club.secondary_color,
+        matches_played=matches_played,
+        wins=wins,
+        draws=draws,
+        losses=losses,
+        goals_scored=goals_scored,
+        goals_conceded=goals_conceded,
+        win_rate=round(win_rate, 2),
+        my_club=(user_club_id == club_id),
+    )
+
+    return club_return
