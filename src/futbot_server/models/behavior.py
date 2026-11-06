@@ -31,3 +31,18 @@ class Behavior(Base, UUIDPrimaryKeyMixin, TimestampMixin):
 
     club: Mapped["Club"] = relationship("Club", back_populates="behaviors")
     players: Mapped[list["Player"]] = relationship("Player", back_populates="behavior")
+
+
+#   Tabla Behaviour
+class DTBehavior(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "dt_behaviors"
+
+    club_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("clubs.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+    )
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+
+    club: Mapped["Club"] = relationship("Club", back_populates="dt_behaviors")

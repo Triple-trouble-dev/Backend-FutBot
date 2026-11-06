@@ -39,8 +39,13 @@ def override_get_current_user():
 
 
 def override_get_db():
-    mock_db = MagicMock()
+    mock_db = AsyncMock()
     mock_db.commit = AsyncMock()
+
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = []  # Simula que no hay DTBehaviors
+    mock_result.scalar_one_or_none.return_value = None
+    mock_db.execute.return_value = mock_result
 
     async def mock_refresh(instance):
         if not getattr(instance, "id", None):

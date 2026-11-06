@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from futbot_server.core.database import DbSessionDep
-from futbot_server.core.dependecies import get_club_from_user
+from futbot_server.core.dependecies import get_club_from_user, get_match_dt_behaviors
 from futbot_server.core.exceptions import NotFoundError
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.club import Lineup, LineupPlayer
@@ -133,6 +133,8 @@ async def create_match_service(db: AsyncSession, payload: MatchCreatePayload) ->
     await db.commit()
     await db.refresh(new_match)
 
+    dt_codes = await get_match_dt_behaviors(db, payload.home_club_id, payload.away_club_id)
+
     match_id_str = str(new_match.id)
 
     state: dict[str, Any] = {
@@ -143,7 +145,9 @@ async def create_match_service(db: AsyncSession, payload: MatchCreatePayload) ->
         "players": payload.players,
     }
 
-    orchestrator = MatchOrchestrator(state, payload.scripts, tps=30, duracion=payload.duration)
+    orchestrator = MatchOrchestrator(
+        state, payload.scripts, tps=30, duracion=payload.duration, dt_scripts=dt_codes
+    )
     controller = MatchController(orchestrator)
 
     active_matches[match_id_str] = {"orchestrator": orchestrator, "controller": controller}
@@ -182,15 +186,18 @@ async def match_stream_service(
         return
 
     watcher = WatcherStatus.EXTERNAL
+    team = "none"
     valid_bot_ids = set()
 
     match club.id:
         case match.home_club_id:
             watcher = WatcherStatus.HOME
+            team = "home"
             if match.home_lineup:
                 valid_bot_ids = {str(lp.player.id) for lp in match.home_lineup.lineup_players}
         case match.away_club_id:
             watcher = WatcherStatus.VISITOR
+            team = "away"
             if match.away_lineup:
                 valid_bot_ids = {str(lp.player.id) for lp in match.away_lineup.lineup_players}
         case _:
@@ -237,6 +244,10 @@ async def match_stream_service(
                     continue
 
                 controller.handle_substitute_player(data["team"], out_id, in_id, data["in_data"])
+
+            elif action == "toggle_dt" and watcher is not WatcherStatus.EXTERNAL:
+                active = data.get("active")
+                controller.toggle_dt(team, active)
 
     except WebSocketDisconnect:
         controller.ws_manager.disconnect(websocket)
