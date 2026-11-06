@@ -5,7 +5,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from futbot_server.core.dependecies import calculate_pagination
 from futbot_server.core.exceptions import BadRequestError, NotFoundError
-from futbot_server.core.websockets import ws_manager
 from futbot_server.models import FriendlyInvite, FriendlyStatus, FriendRequest, RequestStatus, User
 from futbot_server.schemas.inbox import InboxItem, InboxItemType, PaginatedInboxResponse, SimpleUser
 
@@ -124,16 +123,3 @@ async def mark_match_as_finished_service(db: AsyncSession, match_id: str) -> Non
     )
     await db.execute(stmt)
     await db.commit()
-
-    payload = {
-        "event": "INBOX_UPDATE",
-        "data": {
-            "id": invite.id,
-            "type": InboxItemType.FRIENDLY_INVITE.value,
-            "match_id": match_id,
-            "status": FriendlyStatus.FINISHED.value,
-        },
-    }
-
-    await ws_manager.send_personal_message(invite.sender_id, payload)
-    await ws_manager.send_personal_message(invite.opponent_id, payload)
