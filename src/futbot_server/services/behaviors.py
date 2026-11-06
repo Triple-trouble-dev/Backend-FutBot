@@ -32,6 +32,7 @@ from futbot_server.schemas.behaviors import (
     BehaviorCreate,
     BehaviorResponseItem,
     BehaviorUpdate,
+    DTBehaviorResponse,
     PaginatedBehaviorResponse,
     PaginationMeta,
 )
@@ -447,6 +448,29 @@ async def delete_behavior_service(db: AsyncSession, behavior_id: str, current_us
     # con este mismo problema, habria que crear un ticket para resolver
     # race conditions en general
     # Idea de solucion: (por ejemplo with_for_update() al buscar el behavior)
+
+
+async def get_dt_behavior_service(
+    db: AsyncSession,
+    current_user: User,
+) -> DTBehaviorResponse:
+    club_r = await db.execute(select(Club).where(Club.owner_id == current_user.id))
+    club = club_r.scalar_one_or_none()
+
+    if club is None:
+        raise NotFoundError(message="El usuario no tiene un club")
+
+    dt_behavior_r = await db.execute(select(DTBehavior).where(DTBehavior.club_id == club.id))
+    dt_behavior = dt_behavior_r.scalar_one_or_none()
+
+    if dt_behavior is None:
+        data = BehaviorUpdate(code="pass")
+        await update_dt_behavior_service(db=db, data=data, current_user=current_user)
+
+        return DTBehaviorResponse(club_id=club.id, code=data.code)
+
+    else:
+        return DTBehaviorResponse.model_validate(dt_behavior)
 
 
 async def update_dt_behavior_service(

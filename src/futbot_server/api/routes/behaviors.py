@@ -9,6 +9,7 @@ from futbot_server.schemas.behaviors import (
     BehaviorCreate,
     BehaviorResponse,
     BehaviorUpdate,
+    DTBehaviorResponse,
     PaginatedBehaviorResponse,
 )
 from futbot_server.services.behaviors import (
@@ -16,6 +17,7 @@ from futbot_server.services.behaviors import (
     create_demo_service,
     delete_behavior_service,
     demo_stream_service,
+    get_dt_behavior_service,
     list_behaviors_service,
     update_behavior_service,
     update_dt_behavior_service,
@@ -52,6 +54,24 @@ async def create_behavior_endpoint(
     return BehaviorResponse.model_validate(behavior)
 
 
+@router.get("/dt", response_model=DTBehaviorResponse)
+async def get_dt_behavior(
+    db: DbSessionDep, current_user: User = Depends(get_current_user)
+) -> DTBehaviorResponse:
+    DTbehavior = await get_dt_behavior_service(db, current_user)
+
+    return DTBehaviorResponse.model_validate(DTbehavior)
+
+
+@router.patch("/dt", status_code=200)
+async def patch_dt_behavior(
+    data: BehaviorUpdate,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await update_dt_behavior_service(db, data, current_user)
+
+
 @router.get("/{behavior_id}", response_model=BehaviorResponse)
 async def get_behavior(
     behavior_id: str, db: DbSessionDep, current_user: User = Depends(get_current_user)
@@ -63,15 +83,6 @@ async def get_behavior(
     await get_club_for_owner(db=db, club_id=behavior.club_id, current_user=current_user)
 
     return BehaviorResponse.model_validate(behavior)
-
-
-@router.patch("/dt", status_code=200)
-async def patch_dt_behavior(
-    data: BehaviorUpdate,
-    db: DbSessionDep,
-    current_user: User = Depends(get_current_user),
-) -> None:
-    await update_dt_behavior_service(db, data, current_user)
 
 
 # No se devuelve nada, pero es modificable de ser necesario
