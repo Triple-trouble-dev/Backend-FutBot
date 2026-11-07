@@ -430,7 +430,7 @@ async def resolve_friendly(
             "data": {
                 "id": str(invite.id),
                 "type": InboxItemType.FRIENDLY_INVITE.value,
-                "status": invite.status.value,
+                "status": invite.status,
                 "match_id": invite.match_id,
             },
         },

@@ -121,7 +121,7 @@ async def respond_friend_request(
             "data": {
                 "id": str(friend_request.id),
                 "type": InboxItemType.FRIEND_REQUEST.value,
-                "status": friend_request.status.value,
+                "status": friend_request.status,
             },
         },
     )
