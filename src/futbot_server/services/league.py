@@ -1,9 +1,10 @@
 import asyncio
 import random
+from itertools import groupby
 from typing import Any
 
 from fastapi.logger import logger
-from sqlalchemy import delete, select
+from sqlalchemy import delete, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -31,6 +32,7 @@ from futbot_server.schemas.league import (
     LeagueDetailResponse,
     LeagueItemResponse,
     LeagueResponse,
+    Round,
     TeamDetailResponse,
 )
 from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
@@ -38,10 +40,10 @@ from futbot_server.services.lineup import get_starting_position
 from futbot_server.services.match import update_club_statistics, update_league_membership
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
-# Deuda tecnica: pasar las funciones auxiliares hacia arriba para que este mas ordenado
 ROUND_GAP_SECONDS = 300  # 5 minutos reales entre ronda y ronda
 
 
+# -----------------------------------------
 async def get_league_detail(
     db: AsyncSession,
     league_id: str,
@@ -72,7 +74,14 @@ async def get_league_detail(
         for club in clubs
     ]
 
-    return LeagueDetailResponse(
+    if league.status == LeagueStatus.IN_PROGRESS:
+        fixture_s = await get_fixture(db, league_id)
+        matches_s = await get_last_matches(db, league_id)
+    else:
+        fixture_s = []
+        matches_s = []
+
+    detail = LeagueDetailResponse(
         id=league.id,
         name=league.name,
         match_duration=league.match_duration,
@@ -84,9 +93,52 @@ async def get_league_detail(
         host_club_id=league.host_club_id,
         teams=teams,
         decided_by_penalties=league.decided_by_penalties,
+        fixture=fixture_s,
+        matches=matches_s,
     )
 
+    return detail
 
+
+# -------------------- AUX ---------------------
+async def get_fixture(db: AsyncSession, league_id: str) -> list[Round]:
+    result = await db.execute(
+        select(Match).where(Match.league_id == league_id).order_by(Match.round)
+    )
+    matches = result.scalars().all()
+
+    fixture = []
+
+    # recordar!! group es (clave, iterable_de_elementos), groupby siempre recibe un invocador
+    for group in groupby(matches, key=get_round):
+        round_number = group[0]
+        round_matches = group[1]
+
+        round_obj = Round(
+            number=round_number,
+            # un iterador no almacena en memoria, si no los guardamos se pierde
+            matches=list(round_matches),
+        )
+        fixture.append(round_obj)
+    return fixture
+
+
+# -------------------- AUX ---------------------
+def get_round(match: Match) -> int | None:
+    return match.round
+
+
+# -------------------- AUX ---------------------
+async def get_last_matches(db: AsyncSession, league_id: str) -> list[Match]:
+    result = await db.execute(
+        select(Match).where(Match.league_id == league_id).order_by(desc(Match.created_at)).limit(10)
+    )
+    matches = result.scalars().all()
+
+    return list(matches)
+
+
+# -----------------------------------------
 async def list_leagues(
     db: AsyncSession,
     q: str | None = None,
@@ -138,6 +190,7 @@ async def list_leagues(
     ]
 
 
+# -----------------------------------------
 async def quit_league(
     db: AsyncSession,
     league_id: str,
@@ -179,6 +232,7 @@ async def quit_league(
     await db.commit()
 
 
+# -----------------------------------------
 async def join_league_service(
     db: AsyncSession,
     league_id: str,
