@@ -22,8 +22,8 @@ from futbot_server.core.security import create_access_token
 from futbot_server.main import app
 from futbot_server.models import Player
 from futbot_server.models.club import Club
-from futbot_server.models.competition import League, LeagueMembership
-from futbot_server.models.enums import LeagueStatus, LineupRole, MatchStatus
+from futbot_server.models.competition import League, LeagueMembership, Match
+from futbot_server.models.enums import LeagueStatus, LineupRole, MatchStatus, MatchType
 from futbot_server.models.user import User
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
@@ -36,6 +36,8 @@ from futbot_server.services.league import (
     build_match_state,
     check_league_name,
     create_league,
+    get_fixture,
+    get_last_matches,
     get_league_detail,
     join_league_service,
     load_round_match_ids,
@@ -160,7 +162,164 @@ def _make_join_lineup(
     )
 
 
+def _make_in_progress_mock_db(
+    league: League,
+    clubs: list[Club] | None = None,
+    matches: list[Match] | None = None,
+    last_matches: list[Match] | None = None,
+) -> AsyncMock:
+    mock_db = AsyncMock()
+    mock_db.get.return_value = league
+
+    clubs_result = MagicMock()
+    clubs_result.scalars.return_value.all.return_value = clubs or []
+
+    fixture_result = MagicMock()
+    fixture_result.scalars.return_value.all.return_value = matches or []
+
+    last_matches_result = MagicMock()
+    last_matches_result.scalars.return_value.all.return_value = last_matches or []
+
+    # el orden importa: clubs, luego fixture, luego last matches
+    mock_db.execute.side_effect = [clubs_result, fixture_result, last_matches_result]
+
+    return mock_db
+
+
+def _make_match(
+    match_id: str,
+    league_id: str,
+    round_number: int,
+    status: MatchStatus = MatchStatus.SCHEDULED,
+) -> MagicMock:
+    match = MagicMock(spec=Match)
+    match.id = match_id
+    match.league_id = league_id
+    match.round = round_number
+    match.type = MatchType.LEAGUE
+    match.status = status
+    match.duration = 180
+    match.match_time = 0.0
+    match.home_club_id = "club-1"
+    match.away_club_id = "club-2"
+    match.home_lineup_id = "lineup-1"
+    match.away_lineup_id = "lineup-2"
+    match.home_score = None
+    match.away_score = None
+    match.home_penalty_score = None
+    match.away_penalty_score = None
+    match.created_at = datetime.now(UTC)
+    match.updated_at = datetime.now(UTC)
+    return match
+
+
 # Service layer tests
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_league_detail_in_progress_includes_fixture_and_matches() -> None:
+    league = _make_sample_league(status=LeagueStatus.IN_PROGRESS)
+    clubs = _make_sample_clubs()
+    matches = [
+        _make_match("m1", league.id, round_number=1),
+        _make_match("m2", league.id, round_number=1),
+    ]
+    last_matches = [_make_match("m3", league.id, round_number=2)]
+
+    mock_db = _make_in_progress_mock_db(
+        league=league,
+        clubs=clubs,
+        matches=matches,
+        last_matches=last_matches,
+    )
+
+    result = await get_league_detail(db=mock_db, league_id=league.id)
+
+    assert result.status == LeagueStatus.IN_PROGRESS
+    assert result.fixture is not None
+    assert len(result.fixture) == 1
+    assert result.fixture[0].number == 1
+    assert len(result.fixture[0].matches) == 2
+    assert len(result.matches) == len(last_matches)
+    assert result.matches[0].id == last_matches[0].id
+    assert result.matches[0].round == last_matches[0].round
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_league_detail_not_in_progress_has_empty_fixture_and_matches() -> None:
+    league = _make_sample_league(status=LeagueStatus.PENDING)
+    mock_db = _make_mock_db(league=league, clubs=[])
+
+    result = await get_league_detail(db=mock_db, league_id=league.id)
+
+    assert result.fixture == []
+    assert result.matches == []
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_fixture_groups_matches_by_round() -> None:
+    # partidos ya ordenados por ronda, se agrupan correctamente
+    matches = [
+        _make_match("m1", "league-1", round_number=1),
+        _make_match("m2", "league-1", round_number=1),
+        _make_match("m3", "league-1", round_number=2),
+    ]
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = matches
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    fixture = await get_fixture(mock_db, "league-1")
+
+    assert len(fixture) == 2
+    assert fixture[0].number == 1
+    assert len(fixture[0].matches) == 2
+    assert fixture[1].number == 2
+    assert len(fixture[1].matches) == 1
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_last_matches_returns_list() -> None:
+    matches = [_make_match(f"m{i}", "league-1", round_number=1) for i in range(5)]
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = matches
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    result = await get_last_matches(mock_db, "league-1")
+
+    assert result == matches
+    mock_db.execute.assert_called_once()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_last_matches_empty_when_no_matches() -> None:
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = []
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    result = await get_last_matches(mock_db, "league-1")
+
+    assert result == []
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_fixture_empty_when_no_matches() -> None:
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = []
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    fixture = await get_fixture(mock_db, "league-1")
+
+    assert fixture == []
 
 
 # ---------------------------------------------------------------------------------

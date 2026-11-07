@@ -1,6 +1,8 @@
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from futbot_server.models.enums import LeagueStatus
+from futbot_server.models.enums import LeagueStatus, MatchStatus, MatchType
 from futbot_server.schemas.lineup import LineupSchema
 
 
@@ -8,6 +10,36 @@ class TeamDetailResponse(BaseModel):
     club_id: str
     name: str
     avatar_url: str
+
+# Pydantic no entiende de tablas de SQLAlchemy,
+# necesita saber su estructura para hacer validaciones
+# => aca entra el schema
+# from atributes permite que pydantic arme el matchSchema de algo mas que no sea un schema
+class MatchSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    league_id: str | None
+    type: MatchType
+    status: MatchStatus
+    round: int | None
+    duration: int
+    match_time: float
+    home_club_id: str
+    away_club_id: str
+    home_lineup_id: str
+    away_lineup_id: str
+    home_score: int | None
+    away_score: int | None
+    home_penalty_score: int | None
+    away_penalty_score: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class Round(BaseModel):
+    number: int
+    matches: list[MatchSchema]
 
 
 class LeagueDetailResponse(BaseModel):
@@ -22,6 +54,9 @@ class LeagueDetailResponse(BaseModel):
     host_club_id: str
     teams: list[TeamDetailResponse]
     decided_by_penalties: bool
+    ranking_position: int | None = None
+    fixture: list[Round] | None = None
+    matches: list[MatchSchema] | None = None
 
 
 class JoinLeagueRequest(BaseModel):
