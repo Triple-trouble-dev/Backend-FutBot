@@ -18,11 +18,12 @@ def make_club(club_id="club-1", name="River", avatar="a.png", primary="#fff", se
     return club
 
 
-def make_stats(matches_played=0, wins=0, losses=0, goals_for=0, goals_against=0):
+def make_stats(matches_played=0, wins=0, losses=0, draws=0, goals_for=0, goals_against=0):
     stats = MagicMock()
     stats.matches_played = matches_played
     stats.wins = wins
     stats.losses = losses
+    stats.draws = draws
     stats.goals_for = goals_for
     stats.goals_against = goals_against
     return stats
@@ -85,7 +86,7 @@ async def test_get_club_without_stats_row_returns_zeroes():
 @pytest.mark.asyncio
 async def test_get_club_with_stats_but_zero_matches_played_returns_win_rate_zero():
     club = make_club()
-    stats = make_stats(matches_played=0, wins=0, losses=0, goals_for=0, goals_against=0)
+    stats = make_stats(matches_played=0, wins=0, losses=0, draws=0, goals_for=0, goals_against=0)
     db = mock_db(club=club, stats_scalar_result=stats)
     user = make_user()
 
@@ -99,7 +100,8 @@ async def test_get_club_with_stats_but_zero_matches_played_returns_win_rate_zero
 @pytest.mark.asyncio
 async def test_get_club_maps_stats_fields_correctly():
     club = make_club()
-    stats = make_stats(matches_played=10, wins=6, losses=2, goals_for=20, goals_against=10)
+    stats = make_stats(matches_played=10, wins=6, losses=2, draws=2, goals_for=20, goals_against=10)
+
     db = mock_db(club=club, stats_scalar_result=stats)
     user = make_user()
 
@@ -118,7 +120,7 @@ async def test_get_club_maps_stats_fields_correctly():
 @pytest.mark.asyncio
 async def test_get_club_all_draws_has_zero_win_rate_but_counts_matches_played():
     club = make_club()
-    stats = make_stats(matches_played=5, wins=0, losses=0, goals_for=5, goals_against=5)
+    stats = make_stats(matches_played=5, wins=0, losses=0, draws=5, goals_for=5, goals_against=5)
     db = mock_db(club=club, stats_scalar_result=stats)
     user = make_user()
 
