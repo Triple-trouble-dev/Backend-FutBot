@@ -4,6 +4,9 @@ from itertools import groupby
 
 from fastapi.logger import logger
 from sqlalchemy import desc, select
+from typing import Any
+
+from sqlalchemy import desc, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -336,8 +339,10 @@ async def check_league_name(db: AsyncSession, name: str) -> None:
 
 
 # Deuda tecnica: esto se usa varias veces y hay que usarlo
-async def check_league_existance(db: AsyncSession, league_id: str) -> League:
-    league = await db.get(League, league_id)
+async def check_league_existance(
+    db: AsyncSession, league_id: str, options: list[Any] | None = None
+) -> League:
+    league = await db.get(League, league_id, options=options)
     if league is None:
         raise NotFoundError(message="La liga no existe")
     return league
@@ -803,3 +808,40 @@ async def run_league_rounds(league_id: str, match_duration: int) -> None:
         if league is not None:
             league.status = LeagueStatus.FINISHED
             await db.commit()
+
+
+# --------------------------------
+# Endpoint: DELETE /leagues/{id}
+# --------------------------------
+
+
+async def delete_not_started_league_endpoint(db: AsyncSession, league_id: str, user: User) -> None:
+    # VALIDACIONES
+    # La liga existe
+    league = await check_league_existance(
+        db,
+        league_id,
+        options=[selectinload(League.memberships), selectinload(League.matches)],
+    )
+
+    # El usuario es dueño de la liga.
+    if user.club is None or league.host_club_id != user.club.id:
+        raise ForbiddenError("El usuario no es dueño de la liga")
+
+    # La liga esta en PENDING
+    if league.status != LeagueStatus.PENDING:
+        raise ConflictError("La liga ya comenzó o finalizó")
+
+    # ELIMINACION: junto para eliminar luego los lineups, luego lo demas con cascade
+    memberships = league.memberships
+    lineup_ids = set()
+    for membership in memberships:
+        lineup_ids.add(membership.lineup_id)
+
+    await db.delete(league)
+    await db.flush()
+
+    if lineup_ids:
+        await db.execute(delete(Lineup).where(Lineup.id.in_(lineup_ids)))
+
+    await db.commit()

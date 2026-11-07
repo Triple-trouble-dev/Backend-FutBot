@@ -14,6 +14,7 @@ from futbot_server.schemas.lineup import LineupSchema
 from futbot_server.services.league import (
     change_league_lineup_service,
     create_league,
+    delete_not_started_league_endpoint,
     get_league_detail,
     join_league_service,
     list_leagues,
@@ -22,6 +23,8 @@ from futbot_server.services.league import (
 )
 
 router = APIRouter(prefix="/leagues", tags=["Ligas"])
+
+# Deuda tecnica: se usan status code HTTP
 
 
 @router.get("", response_model=list[LeagueItemResponse], status_code=200)
@@ -106,3 +109,11 @@ async def change_league_lineup_endpoint(
     current_user: User = Depends(get_current_user),
 ) -> None:
     await change_league_lineup_service(db=db, league_id=id, lineup=data, current_user=current_user)
+
+
+# ---------------------------------------------
+@router.delete("/{id}", status_code=200)
+async def delete_not_started_league(
+    id: str, db: DbSessionDep, current_user: User = Depends(get_current_user)
+) -> None:
+    await delete_not_started_league_endpoint(db=db, league_id=id, user=current_user)
