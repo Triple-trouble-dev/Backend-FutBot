@@ -11,6 +11,7 @@ class TeamDetailResponse(BaseModel):
     name: str
     avatar_url: str
 
+
 # Pydantic no entiende de tablas de SQLAlchemy,
 # necesita saber su estructura para hacer validaciones
 # => aca entra el schema

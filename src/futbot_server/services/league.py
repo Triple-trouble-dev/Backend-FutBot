@@ -1,12 +1,10 @@
 import asyncio
 import random
 from itertools import groupby
-
-from fastapi.logger import logger
-from sqlalchemy import desc, select
 from typing import Any
 
-from sqlalchemy import desc, delete, select
+from fastapi.logger import logger
+from sqlalchemy import delete, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -42,7 +40,6 @@ from futbot_server.services.lineup import get_starting_position
 from futbot_server.services.match import update_club_statistics, update_league_membership
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
-# Deuda tecnica: pasar las funciones auxiliares hacia arriba para que este mas ordenado
 ROUND_GAP_SECONDS = 300  # 5 minutos reales entre ronda y ronda
 
 
@@ -127,7 +124,7 @@ async def get_fixture(db: AsyncSession, league_id: str) -> list[Round]:
 
 
 # -------------------- AUX ---------------------
-def get_round(match: Match)  -> int | None:
+def get_round(match: Match) -> int | None:
     return match.round
 
 
