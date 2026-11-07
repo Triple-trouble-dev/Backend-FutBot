@@ -120,7 +120,7 @@ async def create_friendly_service(
             "data": {
                 "id": str(invite.id),
                 "type": InboxItemType.FRIENDLY_INVITE.value,
-                "status": invite.status.value,
+                "status": invite.status,
             },
         },
     )

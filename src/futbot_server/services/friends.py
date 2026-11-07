@@ -205,7 +205,7 @@ async def generate_friend_request(
             "data": {
                 "id": str(new_friend_request.id),
                 "type": InboxItemType.FRIEND_REQUEST.value,
-                "status": new_friend_request.status.value,
+                "status": new_friend_request.status,
             },
         },
     )
