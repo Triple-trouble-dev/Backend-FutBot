@@ -44,7 +44,7 @@ def map_lineup(lineup: Lineup | None) -> dict[str, Any] | None:
         return None
 
     return {
-        "formation": lineup.positions,  # Utilizamos positions en lugar de formation
+        "formation": lineup.positions,
         "starters": [
             {
                 "id": str(lp.player.id),
@@ -58,8 +58,14 @@ def map_lineup(lineup: Lineup | None) -> dict[str, Any] | None:
                 }
                 if lp.player.behavior
                 else None,
+                "pacss": {
+                    "speed": lp.player.speed,
+                    "control": lp.player.control,
+                    "power": lp.player.power,
+                    "agility": lp.player.agility,
+                    "strength": lp.player.strength,
+                },
             }
-            # Filtramos usando Enum LineupRole
             for lp in lineup.lineup_players
             if lp.role == LineupRole.STARTER
         ],
@@ -75,8 +81,14 @@ def map_lineup(lineup: Lineup | None) -> dict[str, Any] | None:
                 }
                 if lp.player.behavior
                 else None,
+                "pacss": {
+                    "speed": lp.player.speed,
+                    "control": lp.player.control,
+                    "power": lp.player.power,
+                    "agility": lp.player.agility,
+                    "strength": lp.player.strength,
+                },
             }
-            # Filtramos los suplentes
             for lp in lineup.lineup_players
             if lp.role == LineupRole.SUBSTITUTE
         ],

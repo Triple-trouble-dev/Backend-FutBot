@@ -62,12 +62,21 @@ class BehaviorInMatch(BaseModel):
     code: str
 
 
+class PACSSInMatch(BaseModel):
+    speed: int
+    control: int
+    power: int
+    agility: int
+    strength: int
+
+
 class StarterInMatch(BaseModel):
     id: str
     name: str
     number: int
     order: int
     behavior: BehaviorInMatch
+    pacss: PACSSInMatch
 
 
 class SubstituteInMatch(BaseModel):
@@ -75,6 +84,7 @@ class SubstituteInMatch(BaseModel):
     name: str
     number: int
     behavior: BehaviorInMatch
+    pacss: PACSSInMatch
 
 
 class LineUpInMatch(BaseModel):
