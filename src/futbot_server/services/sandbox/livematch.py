@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from collections.abc import Coroutine
 from typing import Any
 
@@ -58,14 +59,7 @@ class MatchController:
             asyncio.run(coro)
 
     def on_tick_update(self, state: dict[str, Any]) -> None:
-        payload = {
-            "event": "tick_update",
-            "time": state["match_time"],
-            "score": state["score"],
-            "penalties_score": state.get("penalties_score"),
-            "ball": state["ball"]["position"],
-            "players": {pid: p["position"] for pid, p in state["players"].items()},
-        }
+        payload = self.get_current_match_state(event_name="tick_update")
         self._fire_event(self.ws_manager.broadcast(payload))
 
     def on_goal(self, team: str, score: dict[str, int]) -> None:
@@ -73,16 +67,51 @@ class MatchController:
             self.ws_manager.broadcast({"event": "goal", "scoring_team": team, "new_score": score})
         )
 
+    async def connect_client(self, websocket: WebSocket) -> None:
+        """Conecta al cliente y le envía inmediatamente el estado actual del partido."""
+        await self.ws_manager.connect(websocket)
+        initial_state = self.get_current_match_state(event_name="initial_state")
+        await websocket.send_text(json.dumps(initial_state))
+
+    def get_current_match_state(self, event_name: str) -> dict[str, Any]:
+        """Genera el esquema estándar del partido incluyendo metadatos de pausa y estado global."""
+        state = self.orchestrator.state
+        payload = {
+            "event": event_name,
+            "time": state.get("match_time", 0),
+            "score": state.get("score", {"home": 0, "away": 0}),
+            "penalties_score": state.get("penalties_score"),
+            "ball": state["ball"]["position"] if "ball" in state else [0, 0],
+            "players": {pid: p["position"] for pid, p in state.get("players", {}).items()},
+            "is_paused": self.orchestrator.pausado,
+            "match_status": "finished" if self.orchestrator.terminado else "ongoing",
+        }
+
+        # Inyecta campos exclusivos si el partido está pausado
+        if self.orchestrator.pausado and self.orchestrator.pausa_actual:
+            payload["reason"] = self.orchestrator.pausa_actual
+            if self.orchestrator.inicio_pausa_real:
+                # Calcula cuánto tiempo le queda a la pausa
+                # (el cliente lo usa sin depender del reloj absoluto del servidor)
+                transcurrido = time.perf_counter() - self.orchestrator.inicio_pausa_real
+                payload["pause_time_remaining"] = max(
+                    0.0, self.orchestrator.duracion_pausas - transcurrido
+                )
+                payload["pause_duration"] = self.orchestrator.duracion_pausas
+
+        return payload
+
     def on_pause(self, reason: str, en_pausa: bool) -> None:
         if en_pausa:
-            self._fire_event(self.ws_manager.broadcast({"event": "match_pause", "reason": reason}))
+            payload = self.get_current_match_state(event_name="match_pause")
+            payload["reason"] = reason
+            self._fire_event(self.ws_manager.broadcast(payload))
         else:
             substitutions = self._process_substitutions()
-            self._fire_event(
-                self.ws_manager.broadcast(
-                    {"event": "match_pause_ended", "reason": reason, "news_lineups": substitutions}
-                )
-            )
+            payload = self.get_current_match_state(event_name="match_pause_ended")
+            payload["news_lineups"] = substitutions
+            payload["reason"] = reason
+            self._fire_event(self.ws_manager.broadcast(payload))
 
     def _process_substitutions(self) -> list[dict[str, Any]]:
         news_lineups: list[dict[str, Any]] = []

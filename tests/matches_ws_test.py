@@ -175,9 +175,11 @@ def test_usuario_mirando_multiples_partidos_sin_crosstalk(client: TestClient):
 
     with client.websocket_connect(f"/matches/{id_a}/ws/watch") as ws_A:
         ws_A.send_json({"action": "authenticate", "token": "valid_token"})
+        ws_A.receive_json()
 
         with client.websocket_connect(f"/matches/{id_b}/ws/watch") as ws_B:
             ws_B.send_json({"action": "authenticate", "token": "valid_token"})
+            ws_B.receive_json()
 
             ctrl_A = active_matches[id_a]["controller"]
             ctrl_A.on_goal("home", {"home": 1, "away": 0})
@@ -203,7 +205,7 @@ def test_change_behavior_actualiza_script_inmediatamente(client: TestClient):
 
     with client.websocket_connect(f"/matches/{match_id}/ws/watch") as ws:
         ws.send_json({"action": "authenticate", "token": "valid_token"})
-
+        ws.receive_json()
         ws.send_json({"action": "change_behavior", "bot_id": "bot1", "new_script": "move(10, 10)"})
 
         time.sleep(0.05)
@@ -229,6 +231,7 @@ def test_substitute_player_respeta_pausa_y_limite(client: TestClient):
 
     with client.websocket_connect(f"/matches/{match_id}/ws/watch") as ws:
         ws.send_json({"action": "authenticate", "token": "valid_token"})
+        ws.receive_json()
         controller = active_matches[match_id]["controller"]
 
         ws.send_json(
@@ -285,6 +288,7 @@ def test_change_behavior_rechaza_jugador_ajeno(client: TestClient):
 
     with client.websocket_connect(f"/matches/{match_id}/ws/watch") as ws:
         ws.send_json({"action": "authenticate", "token": "valid_token"})
+        ws.receive_json()
 
         ws.send_json(
             {
@@ -307,6 +311,7 @@ def test_change_behavior_rechaza_script_ajeno(client: TestClient):
 
     with client.websocket_connect(f"/matches/{match_id}/ws/watch") as ws:
         ws.send_json({"action": "authenticate", "token": "valid_token"})
+        ws.receive_json()
 
         ws.send_json(
             {
@@ -329,6 +334,7 @@ def test_substitute_player_rechaza_jugador_ajeno(client: TestClient):
 
     with client.websocket_connect(f"/matches/{match_id}/ws/watch") as ws:
         ws.send_json({"action": "authenticate", "token": "valid_token"})
+        ws.receive_json()
 
         ws.send_json(
             {

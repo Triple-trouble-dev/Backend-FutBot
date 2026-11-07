@@ -164,7 +164,7 @@ async def match_stream_service(
 
     # Recuperamos el controller específico de este partido
     controller = active_matches[match_id]["controller"]
-    await controller.ws_manager.connect(websocket)
+    await controller.connect_client(websocket)
 
     club = await get_club_from_user(db, current_user)
 
