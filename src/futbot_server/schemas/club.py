@@ -25,6 +25,20 @@ class ClubCreateResponse(BaseModel):
     secondary_color: str
 
 
+# ---------------------------
+# Obtener detalle club ------
+# ---------------------------
+class GetClubResponse(ClubCreateResponse):
+    matches_played: int
+    wins: int
+    draws: int
+    losses: int
+    goals_scored: int
+    goals_conceded: int
+    win_rate: float
+    my_club: bool
+
+
 # -----------------------------------------------------------
 # Crear jugador ---------------------------------------------
 # -----------------------------------------------------------

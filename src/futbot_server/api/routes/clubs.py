@@ -9,6 +9,7 @@ from futbot_server.models.user import User
 from futbot_server.schemas.club import (
     ClubCreate,
     ClubCreateResponse,
+    GetClubResponse,
     PaginatedMatchHistoryResponse,
     PlayerCreateRequest,
     PlayerCreateResponse,
@@ -18,6 +19,7 @@ from futbot_server.schemas.players import PlayerSearchResponse
 from futbot_server.services.club import (
     create_club_service,
     create_player,
+    get_club_service,
     get_lineup,
     get_match_history_from_club_endpoint,
 )
@@ -119,3 +121,11 @@ async def get_match_history_from_club(
         db, id, status, page, pageSize, current_user
     )
     return response
+
+
+# -----------------------------------------------------------
+@router.get("/{id}", response_model=GetClubResponse, status_code=status.HTTP_200_OK)
+async def get_data_club(
+    db: DbSessionDep, id: str, current_user: User = Depends(get_current_user)
+) -> GetClubResponse:
+    return await get_club_service(db, id, current_user)
