@@ -1,14 +1,25 @@
+import io
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import jwt
 import pytest
+from fastapi import UploadFile
+from sqlalchemy.exc import IntegrityError
 
 from futbot_server.api.routes.users import update_onboarding_endpoint
 from futbot_server.core.dependecies import get_current_user
-from futbot_server.core.exceptions import NotFoundError, UnauthorizedError
+from futbot_server.core.exceptions import (
+    BadRequestError,
+    ConflictError,
+    NotFoundError,
+    UnauthorizedError,
+    ValidationError,
+)
+from futbot_server.models import Club, User
 from futbot_server.models.enums import OnboardingState
 from futbot_server.schemas.users import OnboardingUpdateRequest
-from futbot_server.services.users import update_onboarding
+from futbot_server.services.users import edit_profile, update_onboarding
+from tests.behaviors_test import _scalar_result
 
 
 @pytest.mark.asyncio
@@ -159,3 +170,99 @@ async def test_update_onboarding_not_found():
     # Si no existe, no debe intentar guardar nada en DB
     mock_db.commit.assert_not_called()
     mock_db.refresh.assert_not_called()
+
+
+# ----------------
+# Tests PATCH /users/me
+# --------------
+
+# --------------- Auxiliares -------------
+
+
+# bd false, se hacen dos consultas:
+# 1. Club del usuario (get_club_from_user)
+# 2. Nombre ya en uso por otro usuario (None si esta libre)
+def _make_db(club: Club, name_taken: str | None = None) -> AsyncMock:
+    mock_db = AsyncMock()
+    mock_db.execute.side_effect = [_scalar_result(club), _scalar_result(name_taken)]
+    return mock_db
+
+
+# Devuelve el tipo UploadFile para usar de avatar
+def _make_avatar(content: bytes = b"imagen chica", content_type: str = "image/png") -> UploadFile:
+    return UploadFile(
+        filename="avatar.png", file=io.BytesIO(content), headers={"content-type": content_type}
+    )
+
+
+# --------- fin auxiliares --------------
+
+
+# Ambos campos None
+@pytest.mark.asyncio
+async def test_edit_profile_without_fields_bad_request() -> None:
+    user = User(id="u-1", username="viejo")
+    mock_db = AsyncMock()
+
+    with pytest.raises(BadRequestError) as exc_info:
+        await edit_profile(mock_db, user, None, None)
+
+    assert exc_info.value.status_code == 400
+    mock_db.commit.assert_not_awaited()
+
+
+# El nuevo nombre es el mismo que ya tiene el usuario
+@pytest.mark.asyncio
+async def test_edit_profile_same_username_conflict() -> None:
+    user = User(id="u-1", username="viejo")
+    club = Club(id="c-1", owner_id="u-1", name="Club1", avatar_url="http://viejo.png")
+    mock_db = _make_db(club)
+
+    with pytest.raises(ConflictError) as exc_info:
+        await edit_profile(mock_db, user, "viejo", None)
+
+    assert exc_info.value.status_code == 409
+    mock_db.commit.assert_not_awaited()
+
+
+# El nombre lo tiene otro usuario
+@pytest.mark.asyncio
+async def test_edit_profile_username_taken_conflict() -> None:
+    user = User(id="u-1", username="viejo")
+    club = Club(id="c-1", owner_id="u-1", name="Club1", avatar_url="http://viejo.png")
+    mock_db = _make_db(club, name_taken="en-uso")
+
+    with pytest.raises(ConflictError) as exc_info:
+        await edit_profile(mock_db, user, "en-uso", None)
+
+    assert exc_info.value.status_code == 409
+    mock_db.commit.assert_not_awaited()
+
+
+# Contenido del avatar invalido
+@pytest.mark.asyncio
+async def test_edit_profile_invalid_avatar_type_validation_error() -> None:
+    user = User(id="u-1", username="viejo")
+    club = Club(id="c-1", owner_id="u-1", name="Club1", avatar_url="http://viejo.png")
+    mock_db = _make_db(club)
+
+    with pytest.raises(ValidationError) as exc_info:
+        await edit_profile(mock_db, user, None, _make_avatar(content_type="application/pdf"))
+
+    assert exc_info.value.status_code == 422
+    mock_db.commit.assert_not_awaited()
+
+
+# Race condition: el commit falla por restriccion de la bd
+@pytest.mark.asyncio
+async def test_edit_profile_commit_integrity_error_conflict() -> None:
+    user = User(id="u-1", username="viejo")
+    club = Club(id="c-1", owner_id="u-1", name="Club1", avatar_url="http://viejo.png")
+    mock_db = _make_db(club)
+    mock_db.commit = AsyncMock(side_effect=IntegrityError("stmt", {}, Exception()))
+
+    with pytest.raises(ConflictError) as exc_info:
+        await edit_profile(mock_db, user, "nuevo", None)
+
+    assert exc_info.value.status_code == 409
+    mock_db.rollback.assert_awaited_once()
