@@ -41,3 +41,13 @@ class UserSearchResponse(BaseModel):
 
 class OnboardingUpdateRequest(BaseModel):
     status: OnboardingState
+
+
+# ----------------
+# PATCH /users/me
+# --------------
+
+
+class EditProfileResponse(BaseModel):
+    username: str
+    avatar_url: str
