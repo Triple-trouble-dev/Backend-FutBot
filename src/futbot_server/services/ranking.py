@@ -48,7 +48,6 @@ async def get_global_ranking_endpoint(
             ClubStatistics.goals_against,
         )
         .join(ClubStatistics, ClubStatistics.club_id == Club.id)
-        .where(ClubStatistics.matches_played > 0)
         .subquery()  # Una tabla temporal sobre la que despues puedo hacer consultas
         # accedo con ranked.c.columna
     )
