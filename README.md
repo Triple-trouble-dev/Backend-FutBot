@@ -38,6 +38,7 @@ Una vez iniciado, los servicios estarán disponibles en:
 * **API & Healthcheck:** `http://localhost:8000/health`
 * **Documentación Interactiva (Swagger UI):** `http://localhost:8000/docs`
 * **Documentación ReDoc:** `http://localhost:8000/redoc`
+* **Mailpit para Testing:** `http://localhost:8025/`
 * **PostgreSQL:** `localhost:5432`
 * **Redis:** `localhost:6379`
 
@@ -242,3 +243,11 @@ docker compose exec api alembic downgrade -1
 # Generar una nueva migración tras modificar o agregar un modelo en src/futbot_server/models/
 docker compose exec api alembic revision --autogenerate -m "descripcion_del_cambio"
 ```
+
+---
+
+## Testing con soporte de Email (Mailpit)
+
+Para probar el registro utilizando E-Mail se debe de utilizar un mail del estilo `ejemplo@futbot.com`.
+Esto se debe a que, para desarrollo local, estamos utilizando Mailpit como servidor SMTP corriendo en el docker.
+Para ver los Mail recibidos a estas direcciones solamente hace falta ingresar a: `http://localhost:8025/`
