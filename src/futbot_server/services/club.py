@@ -2,6 +2,7 @@ from typing import BinaryIO
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from futbot_server.core.dependecies import (
     calculate_pagination,
@@ -16,20 +17,23 @@ from futbot_server.core.exceptions import (
 )
 from futbot_server.core.storage import upload_avatar
 from futbot_server.models.club import Club, Lineup
-from futbot_server.models.competition import ClubStatistics, League, Match
-from futbot_server.models.enums import LineupRole, MatchStatus
+from futbot_server.models.competition import ClubStatistics, League, LeagueMembership, Match
+from futbot_server.models.enums import LeagueStatus, LineupRole, MatchStatus
 from futbot_server.models.player import Player
 from futbot_server.models.user import User
 from futbot_server.schemas.club import (
     ClubCreate,
     GetClubResponse,
     GetMatchHistoryItemResponse,
+    ItemLeague,
+    ItemMatch,
     MatchResult,
     OpponentClub,
     PaginatedMatchHistoryResponse,
     PlayerCreateRequest,
 )
 from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
+from futbot_server.schemas.match import AwayHelper, HomeHelper
 
 
 async def create_player(
@@ -292,6 +296,103 @@ async def get_club_service(db: AsyncSession, club_id: str, current_user: User) -
         goals_conceded=goals_conceded,
         win_rate=round(win_rate, 2),
         my_club=(user_club_id == club_id),
+        ranking_position=await get_position_ranking(db, club_id),
+        leagues=await get_item_leagues_for_club(db, club.id),
+        matches=await get_ten_matches(db, club_id),
     )
 
     return club_return
+
+
+# ---------------------- Auxiliares --------------------------------------
+async def get_item_leagues_for_club(db: AsyncSession, club_id: str) -> list[ItemLeague]:
+    result = await db.execute(
+        select(League)
+        .join(LeagueMembership, LeagueMembership.league_id == League.id)
+        .where(LeagueMembership.club_id == club_id)
+        .where(~League.is_private)
+        .where(League.status.in_([LeagueStatus.IN_PROGRESS, LeagueStatus.FINISHED]))
+        .order_by(LeagueMembership.created_at.desc())
+        .limit(10)
+    )
+    leagues = result.scalars().all()
+
+    items_league = []
+    for league in leagues:
+        item = ItemLeague(id=league.id, name=league.name, status=league.status)
+        items_league.append(item)
+
+    return items_league
+
+
+# -----------------------
+async def get_ten_matches(db: AsyncSession, club_id: str) -> list[ItemMatch]:
+    result_p = await db.execute(
+        select(Match)
+        .options(selectinload(Match.home_club), selectinload(Match.away_club))
+        .join(League, League.id == Match.league_id)
+        .where(~League.is_private)
+        .where(or_(Match.home_club_id == club_id, Match.away_club_id == club_id))
+        .where(Match.status == MatchStatus.IN_PROGRESS)
+        .order_by(Match.created_at.desc())
+        .limit(10)
+    )
+    matches_in_p = list(result_p.scalars().all())
+    in_progress = len(matches_in_p)
+
+    matches_finished = []
+    if in_progress < 10:
+        result_f = await db.execute(
+            select(Match)
+            .options(selectinload(Match.home_club), selectinload(Match.away_club))
+            .join(League, League.id == Match.league_id)
+            .where(~League.is_private)
+            .where(or_(Match.home_club_id == club_id, Match.away_club_id == club_id))
+            .where(Match.status == MatchStatus.FINISHED)
+            .order_by(Match.created_at.desc())
+            .limit(10 - in_progress)
+        )
+        matches_finished = list(result_f.scalars().all())
+
+    matches = list(matches_in_p) + list(matches_finished)
+
+    items_match = []
+    for match in matches:
+        item = ItemMatch(
+            id=match.id,
+            status=match.status,
+            home=HomeHelper(
+                id=match.home_club_id,
+                name=match.home_club.name,
+                avatar_url=match.home_club.avatar_url,
+                score=match.home_score,
+            ),
+            away=AwayHelper(
+                id=match.away_club_id,
+                name=match.away_club.name,
+                avatar_url=match.away_club.avatar_url,
+                score=match.away_score,
+            ),
+        )
+        items_match.append(item)
+
+    return items_match
+
+
+# -----------------------
+def _ranking_key(stats: ClubStatistics) -> tuple[int, int, int, str]:
+    # los - son para que termine ordenado de mayor a menor
+    return (-stats.points, -stats.goals_for, stats.goals_against, stats.club_id)
+
+
+async def get_position_ranking(db: AsyncSession, club_id: str) -> int | None:
+    result = await db.execute(select(ClubStatistics).where(ClubStatistics.matches_played > 0))
+    all_stats = result.scalars().all()
+
+    ranked = sorted(all_stats, key=_ranking_key)
+
+    for position, stats in enumerate(ranked, start=1):
+        if stats.club_id == club_id:
+            return position
+
+    return None  # sin posicion en el ranking

@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from futbot_server.models.enums import MatchStatus, MatchType
+from futbot_server.models.enums import LeagueStatus, MatchStatus, MatchType
+from futbot_server.schemas.match import AwayHelper, HomeHelper
 
 HEX_COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"  # Que hacepto como color
 
@@ -28,6 +29,19 @@ class ClubCreateResponse(BaseModel):
 # ---------------------------
 # Obtener detalle club ------
 # ---------------------------
+class ItemLeague(BaseModel):
+    id: str
+    name: str
+    status: LeagueStatus
+
+
+class ItemMatch(BaseModel):
+    id: str
+    status: MatchStatus
+    home: HomeHelper
+    away: AwayHelper
+
+
 class GetClubResponse(ClubCreateResponse):
     matches_played: int
     wins: int
@@ -37,6 +51,9 @@ class GetClubResponse(ClubCreateResponse):
     goals_conceded: int
     win_rate: float
     my_club: bool
+    ranking_position: int | None
+    leagues: list[ItemLeague]
+    matches: list[ItemMatch]
 
 
 # -----------------------------------------------------------
