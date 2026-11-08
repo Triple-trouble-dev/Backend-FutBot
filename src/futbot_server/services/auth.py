@@ -1,17 +1,33 @@
+from fastapi import BackgroundTasks
+from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from futbot_server.core.exceptions import ConflictError, UnauthorizedError
-from futbot_server.core.security import create_access_token, hash_password, verify_password
+from futbot_server.core.email import send_verification_email
+from futbot_server.core.exceptions import ConflictError, NotFoundError, UnauthorizedError
+from futbot_server.core.security import (
+    create_access_token,
+    generate_verification_code,
+    hash_password,
+    save_register_code,
+    validate_register_code,
+    verify_password,
+)
+from futbot_server.models.enums import OnboardingState
 from futbot_server.models.user import User
 from futbot_server.schemas.auth import UserLoginRequest, UserRegisterRequest
 
 
-async def register_user(db: AsyncSession, data: UserRegisterRequest) -> str:
+async def register_user(
+    db: AsyncSession, data: UserRegisterRequest, redis: Redis, background_tasks: BackgroundTasks
+) -> dict[str, str]:
     result = await db.execute(select(User).where(User.username == data.username))
     # Extraer el dato que necesito (User o None), execute devuelve un obj Result
     existing_user = result.scalar_one_or_none()
     if existing_user is not None:
+        if existing_user.onboarding_status == OnboardingState.PENDING_VERIFICATION:
+            # Lógica opcional: reenviar código automáticamente si existe pero no está verificado
+            pass
         raise ConflictError(message="El nombre de usuario ya está en uso")
 
     user = User(
@@ -22,8 +38,27 @@ async def register_user(db: AsyncSession, data: UserRegisterRequest) -> str:
 
     db.add(user)
     await db.commit()
-    # Para sincronizar los nuevos datos de las bbdd que nosotros no seteamos (pej id autoincr)
     await db.refresh(user)
+
+    code = generate_verification_code()
+    await save_register_code(redis, str(user.id), code)
+
+    background_tasks.add_task(send_verification_email, data.email, code)
+
+    return {"message": "Código de verificación enviado", "user_id": str(user.id)}
+
+
+async def confirm_registration(db: AsyncSession, redis: Redis, user_id: str, code: str) -> str:
+    is_valid = await validate_register_code(redis, user_id, code)
+    if not is_valid:
+        raise UnauthorizedError(message="Código inválido o expirado")
+
+    user = await db.get(User, user_id)
+    if user is None:
+        raise NotFoundError(message="Usuario no encontrado")
+
+    user.onboarding_status = OnboardingState.CLUB
+    await db.commit()
 
     return create_access_token(str(user.id))
 
