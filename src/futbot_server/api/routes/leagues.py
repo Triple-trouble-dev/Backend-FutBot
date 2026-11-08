@@ -16,6 +16,7 @@ from futbot_server.services.league import (
     create_league,
     delete_not_started_league_endpoint,
     get_league_detail,
+    get_lineup_by_league,
     join_league_service,
     list_leagues,
     quit_league,
@@ -27,6 +28,17 @@ router = APIRouter(prefix="/leagues", tags=["Ligas"])
 # Deuda tecnica: se usan status code HTTP
 
 
+@router.get("/{id}/lineup", response_model=LineupSchema, status_code=200)
+async def get_league_lineup(
+    id: str,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> LineupSchema:
+
+    return await get_lineup_by_league(db, id, current_user)
+
+
+# ---------------------------------------
 @router.get("", response_model=list[LeagueItemResponse], status_code=200)
 async def list_leagues_endpoint(
     db: DbSessionDep,
@@ -43,7 +55,7 @@ async def list_leagues_endpoint(
     )
 
 
-@router.get("/{id}", response_model=LeagueDetailResponse, status_code=200)
+@router.get("/{id}", response_model=LeagueDetailResponse, status_code=status.HTTP_200_OK)
 async def get_league_detail_endpoint(
     id: str,
     db: DbSessionDep,

@@ -43,6 +43,39 @@ from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 ROUND_GAP_SECONDS = 300  # 5 minutos reales entre ronda y ronda
 
 
+async def get_lineup_by_league(
+    db: AsyncSession, league_id: str, current_user: User
+) -> LineupSchema:
+    await check_league_existance(db, league_id)
+
+    result = await db.execute(select(Club).where(Club.owner_id == current_user.id))
+    club = result.scalar_one_or_none()
+
+    if club is None:
+        raise NotFoundError(message="Su club no existe")
+
+    membership = await get_league_membership(db, league_id, club.id)
+
+    if membership is None:
+        raise NotFoundError(message="Su club no participa de esta liga")
+
+    lineup = membership.lineup
+    starters = []
+    for lp in lineup.lineup_players:
+        if lp.role == LineupRole.STARTER:
+            schema = StarterPlayerSchema(id=str(lp.player.id), order=lp.order)
+            starters.append(schema)
+
+    substitute = []
+    for lp in lineup.lineup_players:
+        if lp.role == LineupRole.SUBSTITUTE:
+            substitute.append(str(lp.player.id))
+
+    lineup_s = LineupSchema(formation=lineup.positions, starters=starters, substitutes=substitute)
+
+    return lineup_s
+
+
 # -----------------------------------------
 async def get_league_detail(
     db: AsyncSession,
