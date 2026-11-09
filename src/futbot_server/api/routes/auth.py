@@ -25,7 +25,7 @@ async def api_confirm_register(
     user_id: str, code: str, db: DbSessionDep, redis: RedisDep
 ) -> AuthResponse:
     token = await confirm_registration(db, redis, user_id, code)
-    return AuthResponse(token=token)
+    return AuthResponse(token=token, is_verified=True, email=None)
 
 
 @router.post("/login", response_model=AuthResponse, status_code=200)
@@ -33,7 +33,7 @@ async def login(
     data: UserLoginRequest, db: DbSessionDep, redis: RedisDep, background_tasks: BackgroundTasks
 ) -> AuthResponse:
     token = await login_user(db, data, redis, background_tasks)
-    return AuthResponse(token=token)
+    return token
 
 
 @router.post("/resend-code", status_code=201)

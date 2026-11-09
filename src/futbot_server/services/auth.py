@@ -15,7 +15,7 @@ from futbot_server.core.security import (
 )
 from futbot_server.models.enums import OnboardingState
 from futbot_server.models.user import User
-from futbot_server.schemas.auth import UserLoginRequest, UserRegisterRequest
+from futbot_server.schemas.auth import AuthResponse, UserLoginRequest, UserRegisterRequest
 
 
 async def register_user(
@@ -65,7 +65,7 @@ async def confirm_registration(db: AsyncSession, redis: Redis, user_id: str, cod
 
 async def login_user(
     db: AsyncSession, data: UserLoginRequest, redis: Redis, background_tasks: BackgroundTasks
-) -> str:
+) -> AuthResponse:
     user = await db.scalar(select(User).where(User.username == data.username))
 
     if user is None:
@@ -74,10 +74,10 @@ async def login_user(
     if verify_password(data.password, user.password_hash):
         if user.onboarding_status == OnboardingState.PENDING_VERIFICATION:
             response = await resend_verification_code(db, user.email, redis, background_tasks)
-            return response["user_id"]
+            return AuthResponse(is_verified=False, email=user.email, token=response["user_id"])
         else:
             token = create_access_token(str(user.id))
-            return token
+            return AuthResponse(is_verified=True, email=user.email, token=token)
 
     raise UnauthorizedError(message="Usuario o contraseña incorrectos")
 

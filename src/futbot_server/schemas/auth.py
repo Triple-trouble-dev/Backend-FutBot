@@ -25,4 +25,6 @@ class UserLoginRequest(BaseModel):
 
 # Retorno al cliente.
 class AuthResponse(BaseModel):
+    is_verified: bool
+    email: str | None
     token: str
