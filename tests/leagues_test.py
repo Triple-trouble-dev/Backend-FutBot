@@ -1327,15 +1327,20 @@ async def test_run_single_match_marks_finished_with_final_score():
     mock_orchestrator = AsyncMock()
     mock_orchestrator.state = {"score": {"home": 2, "away": 1}, "match_time": 300.0}
 
-    with (
-        patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
-        patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
-        patch("futbot_server.services.league.update_league_membership", new=AsyncMock()),
-    ):
-        # __aenter__ es lo que devuelve "async with algo() as db": no es algo() en sí,
-        # es el resultado de llamar a algo().__aenter__().
-        mock_session_local.return_value.__aenter__.return_value = mock_db
+    # Creamos un AsyncMock dedicado para simular el
+    # comportamiento de "async with AsyncSessionLocal()"
+    mock_session_manager = AsyncMock()
+    mock_session_manager.__aenter__.return_value = mock_db
+    mock_session_manager.__aexit__.return_value = None
 
+    with (
+        patch("futbot_server.services.league.AsyncSessionLocal", return_value=mock_session_manager),
+        patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
+        patch("futbot_server.services.league.MatchController", new=MagicMock()),
+        patch(
+            "futbot_server.services.league.get_match_dt_behaviors", new=AsyncMock(return_value={})
+        ),
+    ):
         await run_single_match("match-1", match_duration=300)
 
     assert mock_match.status == MatchStatus.FINISHED
@@ -1343,7 +1348,6 @@ async def test_run_single_match_marks_finished_with_final_score():
     assert mock_match.away_score == 1
 
 
-# ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_run_single_match_sets_in_progress_before_running():
     mock_match = MagicMock()
@@ -1367,13 +1371,19 @@ async def test_run_single_match_sets_in_progress_before_running():
 
     mock_orchestrator.run = fake_run
 
-    with (
-        patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
-        patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
-        patch("futbot_server.services.league.update_league_membership", new=AsyncMock()),
-    ):
-        mock_session_local.return_value.__aenter__.return_value = mock_db
+    # AsyncMock dedicado para simular context manager asíncrono
+    mock_session_manager = AsyncMock()
+    mock_session_manager.__aenter__.return_value = mock_db
+    mock_session_manager.__aexit__.return_value = None
 
+    with (
+        patch("futbot_server.services.league.AsyncSessionLocal", return_value=mock_session_manager),
+        patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
+        patch("futbot_server.services.league.MatchController", new=MagicMock()),
+        patch(
+            "futbot_server.services.league.get_match_dt_behaviors", new=AsyncMock(return_value={})
+        ),
+    ):
         await run_single_match("match-1", match_duration=300)
 
     assert statuses_seen == [MatchStatus.IN_PROGRESS]

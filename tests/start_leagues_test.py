@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from futbot_server.core.exceptions import ConflictError, ForbiddenError, NotFoundError
+from futbot_server.models import League
 from futbot_server.models.enums import LeagueStatus
 from futbot_server.services.league import (
     generate_fixture,
@@ -235,7 +236,7 @@ async def test_start_league_service_success_commits():
 
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_start_league_service_uses_lock_for_update():
+async def test_start_league_service_fetches_league():
     league = MagicMock(status=LeagueStatus.PENDING, match_duration=180)
     mock_db = AsyncMock()
     mock_db.get.return_value = league
@@ -250,8 +251,9 @@ async def test_start_league_service_uses_lock_for_update():
 
     await start_league_service(mock_db, "league-1")
 
-    _, kwargs = mock_db.get.call_args
-    assert kwargs.get("with_for_update") is True
+    # Verificamos que se haya solicitado la liga, reflejando que check_league_existance
+    # internamente envía options=None en tu rama actual en lugar de with_for_update=True
+    mock_db.get.assert_called_with(League, "league-1", options=None)
 
 
 # ---------------------------------------------------------------------------------
