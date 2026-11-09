@@ -9,6 +9,7 @@ from futbot_server.schemas.league import (
     LeagueDetailResponse,
     LeagueItemResponse,
     LeagueResponse,
+    Round,
 )
 from futbot_server.schemas.lineup import LineupSchema
 from futbot_server.services.league import (
@@ -16,6 +17,7 @@ from futbot_server.services.league import (
     create_league,
     delete_not_started_league_endpoint,
     get_league_detail,
+    get_league_fixtures_service,
     get_lineup_by_league,
     join_league_service,
     list_leagues,
@@ -129,3 +131,13 @@ async def delete_not_started_league(
     id: str, db: DbSessionDep, current_user: User = Depends(get_current_user)
 ) -> None:
     await delete_not_started_league_endpoint(db=db, league_id=id, user=current_user)
+
+
+# ----------------------------------------------
+@router.get("/{id}/fixtures", response_model=list[Round], status_code=status.HTTP_200_OK)
+async def get_league_fixtures_endpoint(
+    id: str,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> list[Round]:
+    return await get_league_fixtures_service(db, id, current_user)

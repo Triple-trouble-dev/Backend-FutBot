@@ -875,3 +875,46 @@ async def delete_not_started_league_endpoint(db: AsyncSession, league_id: str, u
         await db.execute(delete(Lineup).where(Lineup.id.in_(lineup_ids)))
 
     await db.commit()
+
+
+async def get_league_fixtures_service(
+    db: AsyncSession, league_id: str, current_user: User
+) -> list[Round]:
+
+    # Verificar existencia (devuelve 404 si no existe)
+    league = await db.get(League, league_id)
+    if league is None:
+        raise NotFoundError(message="La liga no existe")
+
+    # Verificar estado (devuelve 409 si está en pending)
+    if league.status == LeagueStatus.PENDING:
+        raise ConflictError(message="La liga todavía no tiene partidos generados")
+
+    # Obtener partidos ordenados por ronda
+    result = await db.execute(
+        select(Match).where(Match.league_id == league_id).order_by(Match.round)
+    )
+    matches = result.scalars().all()
+
+    fixture = []
+
+    # Agrupar partidos por ronda
+    for round_number, group in groupby(matches, key=lambda m: m.round):
+        round_matches = list(group)
+
+        # Enmascarar resultados si el partido no ha terminado
+        for match in round_matches:
+            if match.status in (MatchStatus.SCHEDULED, MatchStatus.IN_PROGRESS):
+                match.home_score = None
+                match.away_score = None
+
+                match.home_penalty_score = None
+                match.away_penalty_score = None
+
+        round_obj = Round(
+            number=round_number,
+            matches=round_matches,
+        )
+        fixture.append(round_obj)
+
+    return fixture
