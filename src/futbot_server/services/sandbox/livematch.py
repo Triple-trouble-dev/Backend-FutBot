@@ -76,13 +76,26 @@ class MatchController:
     def get_current_match_state(self, event_name: str) -> dict[str, Any]:
         """Genera el esquema estándar del partido incluyendo metadatos de pausa y estado global."""
         state = self.orchestrator.state
+
+        pending_subs: dict[str, dict[str, Any] | None] = {}
+        for team in ["home", "away"]:
+            sub = self.subs_queue.get(team)
+            if sub:
+                pending_subs[team] = {"out_id": sub["out_id"], "in_id": sub["in_id"]}
+            else:
+                pending_subs[team] = None
+
         payload = {
             "event": event_name,
             "time": state.get("match_time", 0),
             "score": state.get("score", {"home": 0, "away": 0}),
             "penalties_score": state.get("penalties_score"),
             "ball": state["ball"]["position"] if "ball" in state else [0, 0],
-            "players": {pid: p["position"] for pid, p in state.get("players", {}).items()},
+            "players": {
+                pid: {"position": p["position"], "behaviour_id": p.get("behaviour_id")}
+                for pid, p in state.get("players", {}).items()
+            },
+            "pending_substitutions": pending_subs,
             "is_paused": self.orchestrator.pausado,
             "match_status": "finished" if self.orchestrator.terminado else "ongoing",
         }
@@ -91,8 +104,6 @@ class MatchController:
         if self.orchestrator.pausado and self.orchestrator.pausa_actual:
             payload["reason"] = self.orchestrator.pausa_actual
             if self.orchestrator.inicio_pausa_real:
-                # Calcula cuánto tiempo le queda a la pausa
-                # (el cliente lo usa sin depender del reloj absoluto del servidor)
                 transcurrido = time.perf_counter() - self.orchestrator.inicio_pausa_real
                 payload["pause_time_remaining"] = max(
                     0.0, self.orchestrator.duracion_pausas - transcurrido
@@ -139,6 +150,7 @@ class MatchController:
                         "position": pos,
                         "cooldown": 0,
                         "pacss": in_data["pacss"],
+                        "behaviour_id": in_data.get("behaviour_id"),
                     }
                     self.orchestrator.pos_iniciales[in_id] = list(pos)
                     self.orchestrator.bot_scripts[in_id] = in_data["script"]
@@ -158,9 +170,14 @@ class MatchController:
             self.subs_queue[team] = None
         return news_lineups
 
-    def handle_change_behavior(self, bot_id: str, new_script: str) -> None:
-        if bot_id in self.orchestrator.bot_scripts:  # Esto NO comprueba ownership del bot
+    def handle_change_behavior(
+        self, bot_id: str, new_script: str, behaviour_id: str | None = None
+    ) -> None:
+        if bot_id in self.orchestrator.bot_scripts:
             self.orchestrator.bot_scripts[bot_id] = new_script
+
+            if behaviour_id and bot_id in self.orchestrator.state["players"]:
+                self.orchestrator.state["players"][bot_id]["behaviour_id"] = behaviour_id
 
     def handle_substitute_player(
         self, team: str, out_id: str, in_id: str, in_data: dict[str, Any]
