@@ -646,7 +646,9 @@ async def start_league_service(db: AsyncSession, league_id: str) -> None:
 
     # create task lanza la corrutina sin esperar a que vuelva. Se ejecuta en "segundo plano"
     # si hicieramos await, el endpoint se clavaría a esperar que termine toda la liga
-    asyncio.create_task(run_league_rounds(league_id, league.match_duration))
+    asyncio.create_task(
+        run_league_rounds(league_id, league.match_duration, league.decided_by_penalties)
+    )
 
 
 # ------------------------------------------
@@ -851,7 +853,9 @@ def build_match_state(match: Match) -> tuple[dict[str, object], dict[str, str]]:
 
 
 # ------------------------------------------
-async def run_single_match(match_id: str, match_duration: int) -> None:
+async def run_single_match(
+    match_id: str, match_duration: int, decided_by_penalties: bool = False
+) -> None:
     # abrimos una nueva sesion para que pueda correr aunque el request original haya terminado
     # usar la db: AsyncSession pasada por parametro no funciona porque
     # la sesion se cierra al terminar el request
@@ -880,7 +884,12 @@ async def run_single_match(match_id: str, match_duration: int) -> None:
         dt_codes = await get_match_dt_behaviors(db, match.home_club_id, match.away_club_id)
 
         orchestrator = MatchOrchestrator(
-            state, bot_scripts, tps=30, duracion=match_duration, dt_scripts=dt_codes
+            state,
+            bot_scripts,
+            tps=30,
+            duracion=match_duration,
+            dt_scripts=dt_codes,
+            penales=decided_by_penalties,
         )
 
         match.status = MatchStatus.IN_PROGRESS
@@ -926,7 +935,9 @@ async def load_round_match_ids(db: AsyncSession, league_id: str, round_number: i
 
 
 # ------------------------------------------
-async def run_league_rounds(league_id: str, match_duration: int) -> None:
+async def run_league_rounds(
+    league_id: str, match_duration: int, decided_by_penalties: bool = False
+) -> None:
     async with AsyncSessionLocal() as db:
         round_numbers = await get_ordered_round_numbers(db, league_id)
 
@@ -938,7 +949,7 @@ async def run_league_rounds(league_id: str, match_duration: int) -> None:
             for m_id in match_ids:
                 # hasta que no se hace await, no se ejecuta la func.
                 # Se crea toda la estructura lista para ser ejecutada. Esto es especial de async
-                tasks.append(run_single_match(m_id, match_duration))
+                tasks.append(run_single_match(m_id, match_duration, decided_by_penalties))
 
             # gather recibe todas esas corrutinas y las ejecuta simultaneamente.
             # Si hay una excepcion en un elemento NO IMPIDE LA EJECUCION DEL RESTO
