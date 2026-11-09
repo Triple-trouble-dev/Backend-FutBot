@@ -155,6 +155,10 @@ async def create_match_service(db: AsyncSession, payload: MatchCreatePayload) ->
         "ball": {"position": [500.0, 300.0], "velocity": [0.0, 0.0]},
         "goals": {"home": [0.0, 300.0], "away": [1000.0, 300.0]},
         "players": payload.players,
+        "club_ids": {
+            "home": str(payload.home_club_id),
+            "away": str(payload.away_club_id),
+        },
     }
 
     orchestrator = MatchOrchestrator(

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import time
 from collections.abc import Coroutine
 from typing import Any
@@ -9,6 +10,8 @@ from fastapi.websockets import WebSocketState
 
 # Cosas que se pueden ver: limite de cambios, actualmente en 3
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
+
+logger = logging.getLogger(__name__)
 
 
 class ConnectionManager:
@@ -41,6 +44,8 @@ class MatchController:
         # Tipamos explícitamente para que acepte diccionarios o None
         self.subs_queue: dict[str, dict[str, Any] | None] = {"home": None, "away": None}
         self.subs_count: dict[str, int] = {"home": 0, "away": 0}
+        self._dt_behavior_tasks: dict[str, asyncio.Task[None]] = {}
+        self._dt_behavior_names: dict[str, str] = {}
 
         self.orchestrator.en_state_emit.append(self.on_tick_update)
         self.orchestrator.en_gol.append(self.on_goal)
@@ -233,7 +238,6 @@ class MatchController:
             return
 
         from futbot_server.models.behavior import Behavior
-        from futbot_server.services.behaviors import get_behavior_by_name_internal
 
         player = self.orchestrator.state.get("players", {}).get(bot_id)
         if not player:
@@ -242,24 +246,57 @@ class MatchController:
         team = player["team"]
         club_id = self.orchestrator.state.get("club_ids", {}).get(team)
         if not club_id:
+            logger.error("No se encontró el club del equipo %s para el DT", team)
             return
 
-        async def fetch_behavior() -> Behavior | None:
+        if self._dt_behavior_names.get(bot_id) == behavior_name:
+            return
+
+        pending_task = self._dt_behavior_tasks.get(bot_id)
+        if pending_task and not pending_task.done():
+            return
+
+        async def apply_behavior() -> None:
             from futbot_server.core.database import AsyncSessionLocal
+            from futbot_server.services.behaviors import get_behavior_by_name_internal
 
             async with AsyncSessionLocal() as db:
-                return await get_behavior_by_name_internal(db, club_id, behavior_name)
+                behavior_db: Behavior | None = await get_behavior_by_name_internal(
+                    db, club_id, behavior_name
+                )
 
-        try:
-            loop = asyncio.get_running_loop()
-            behavior_db = loop.run_until_complete(fetch_behavior())
-        except RuntimeError:
-            behavior_db = asyncio.run(fetch_behavior())
+            if not behavior_db:
+                logger.warning(
+                    "No se encontró el comportamiento %r para el club %s",
+                    behavior_name,
+                    club_id,
+                )
+                return
 
-        if behavior_db:
             if bot_id in self.orchestrator.bot_scripts:
                 self.orchestrator.bot_scripts[bot_id] = behavior_db.code
                 self.orchestrator.state["players"][bot_id]["behaviour_id"] = behavior_db.id
+                self._dt_behavior_names[bot_id] = behavior_name
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(apply_behavior())
+        else:
+            task = loop.create_task(apply_behavior())
+            self._dt_behavior_tasks[bot_id] = task
+
+            def log_task_error(done_task: asyncio.Task[None]) -> None:
+                self._dt_behavior_tasks.pop(bot_id, None)
+                if not done_task.cancelled() and done_task.exception():
+                    logger.error(
+                        "Error aplicando comportamiento DT %r al jugador %s",
+                        behavior_name,
+                        bot_id,
+                        exc_info=done_task.exception(),
+                    )
+
+            task.add_done_callback(log_task_error)
 
     def handle_substitute_player(
         self, team: str, out_id: str, in_id: str, in_data: dict[str, Any] | None = None
