@@ -7,6 +7,9 @@ from typing import Any
 from fastapi import WebSocket
 from fastapi.websockets import WebSocketState
 
+from futbot_server.models import Behavior, Player
+from futbot_server.services.players import get_players_by_id_internal
+
 # Cosas que se pueden ver: limite de cambios, actualmente en 3
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
@@ -98,6 +101,7 @@ class MatchController:
             "pending_substitutions": pending_subs,
             "is_paused": self.orchestrator.pausado,
             "match_status": "finished" if self.orchestrator.terminado else "ongoing",
+            "dts_active": self.orchestrator.dts_active,
         }
 
         # Inyecta campos exclusivos si el partido está pausado
@@ -126,18 +130,47 @@ class MatchController:
 
     def _process_substitutions(self) -> list[dict[str, Any]]:
         news_lineups: list[dict[str, Any]] = []
+        is_pre_penales = self.orchestrator.fase == "PREVIA_PENALES"
 
         for team in ["home", "away"]:
             sub = self.subs_queue[team]
-            if sub and self.subs_count[team] < 3:
+            if sub and (self.subs_count[team] < 3 or is_pre_penales):
                 out_id = str(sub["out_id"])
                 in_id = str(sub["in_id"])
-                in_data = dict(sub["data"])
 
                 state = self.orchestrator.state
 
                 if out_id in state["players"]:
                     pos = state["players"][out_id]["position"]
+
+                    async def fetch_suplente(target_id: str) -> Player:
+                        from futbot_server.core.database import AsyncSessionLocal
+
+                        async with AsyncSessionLocal() as db:
+                            return await get_players_by_id_internal(db, target_id)
+
+                    try:
+                        loop = asyncio.get_running_loop()
+                        suplente_db = loop.run_until_complete(fetch_suplente(in_id))
+                    except RuntimeError:
+                        suplente_db = asyncio.run(fetch_suplente(in_id))
+
+                    # Mapeamos los datos de la DB al formato en memoria (PACSS)
+                    pacss_entrante = {
+                        "power": suplente_db.power,
+                        "agility": suplente_db.agility,
+                        "control": suplente_db.control,
+                        "speed": suplente_db.speed,
+                        "strength": suplente_db.strength,
+                    }
+
+                    # Extraemos el script del behavior (o fallback si no tiene)
+                    if suplente_db.behavior:
+                        script_entrante = suplente_db.behavior.code
+                        behaviour_id_entrante = suplente_db.behavior.id
+                    else:
+                        script_entrante = "move(0, 0)"
+                        behaviour_id_entrante = None
 
                     del state["players"][out_id]
                     if out_id in self.orchestrator.pos_iniciales:
@@ -149,13 +182,16 @@ class MatchController:
                         "team": team,
                         "position": pos,
                         "cooldown": 0,
-                        "pacss": in_data["pacss"],
-                        "behaviour_id": in_data.get("behaviour_id"),
+                        "pacss": pacss_entrante,
+                        "behaviour_id": behaviour_id_entrante,
                     }
                     self.orchestrator.pos_iniciales[in_id] = list(pos)
-                    self.orchestrator.bot_scripts[in_id] = in_data["script"]
+                    self.orchestrator.bot_scripts[in_id] = script_entrante
 
-                    self.subs_count[team] += 1
+                    if not is_pre_penales:
+                        self.subs_count[team] += 1
+
+                    subs_remain = "ilimitados" if is_pre_penales else 3 - self.subs_count[team]
 
                     news_lineups.append(
                         {
@@ -163,27 +199,55 @@ class MatchController:
                             "out_id": out_id,
                             "in_id": in_id,
                             "position": list(pos),
-                            "subs_remaining": 3 - self.subs_count[team],
+                            "subs_remaining": subs_remain,
                         }
                     )
 
             self.subs_queue[team] = None
         return news_lineups
 
-    def handle_change_behavior(
-        self, bot_id: str, new_script: str, behaviour_id: str | None = None
-    ) -> None:
-        if bot_id in self.orchestrator.bot_scripts:
-            self.orchestrator.bot_scripts[bot_id] = new_script
+    def handle_change_behavior(self, bot_id: str, behavior_name: str) -> None:
+        # IMPORTACIÓN LOCAL PARA EVITAR CIRCULAR IMPORT
+        from futbot_server.services.behaviors import get_behavior_by_name_internal
 
-            if behaviour_id and bot_id in self.orchestrator.state["players"]:
-                self.orchestrator.state["players"][bot_id]["behaviour_id"] = behaviour_id
+        # Obtenemos el equipo del bot
+        player = self.orchestrator.state.get("players", {}).get(bot_id)
+        if not player:
+            return
 
-    def handle_substitute_player(
-        self, team: str, out_id: str, in_id: str, in_data: dict[str, Any]
-    ) -> None:
-        if self.subs_count[team] < 3 and self.subs_queue[team] is None:
-            self.subs_queue[team] = {"out_id": out_id, "in_id": in_id, "data": in_data}
+        team = player["team"]
+
+        # Recuperamos el club_id. Deberás inyectarlo al crear el orchestrator
+        # o tenerlo en el state. Asumiendo que está en el state:
+        club_id = self.orchestrator.state.get("club_ids", {}).get(team)
+        if not club_id:
+            return
+
+        async def fetch_behavior() -> Behavior | None:
+            from futbot_server.core.database import AsyncSessionLocal
+
+            async with AsyncSessionLocal() as db:
+                return await get_behavior_by_name_internal(db, club_id, behavior_name)
+
+        try:
+            loop = asyncio.get_running_loop()
+            behavior_db = loop.run_until_complete(fetch_behavior())
+        except RuntimeError:
+            behavior_db = asyncio.run(fetch_behavior())
+
+        if behavior_db:
+            new_script = behavior_db.code
+            new_id = behavior_db.id
+
+            # Aplicamos el cambio
+            if bot_id in self.orchestrator.bot_scripts:
+                self.orchestrator.bot_scripts[bot_id] = new_script
+                self.orchestrator.state["players"][bot_id]["behaviour_id"] = new_id
+
+    def handle_substitute_player(self, team: str, out_id: str, in_id: str) -> None:
+        is_pre_penales = self.orchestrator.fase == "PREVIA_PENALES"
+        if (self.subs_count[team] < 3 or is_pre_penales) and self.subs_queue[team] is None:
+            self.subs_queue[team] = {"out_id": out_id, "in_id": in_id}
 
     def handle_resume(self) -> None:
         self._fire_event(self.ws_manager.broadcast({"event": "match_resume"}))

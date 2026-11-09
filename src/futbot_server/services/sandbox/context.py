@@ -90,24 +90,19 @@ class DTContext:
         self.behavior_changes: list[dict[str, Any]] = []
 
     # Primitivas de Acción del DT
-    def substitute_player(
-        self, out_id: str, in_id: str, pacss: dict[str, int], script: str
-    ) -> None:
+    def substitute_player(self, out_id: str, in_id: str) -> None:
         """Solicita un cambio de jugador. Se encolará para el próximo parate."""
         player = self.match_state["players"].get(out_id)
 
         # Validamos que el jugador a sacar exista y pertenezca al equipo del DT
         if player and player["team"] == self.team:
-            self.substitutions.append(
-                {"out_id": out_id, "in_id": in_id, "in_data": {"pacss": pacss, "script": script}}
-            )
+            self.substitutions.append({"out_id": out_id, "in_id": in_id})
 
-    def change_behavior(self, bot_id: str, new_script: str) -> None:
-        """Cambia el código (comportamiento) de un jugador en tiempo real."""
-        # Verificamos que el jugador pertenezca al equipo del DT
+    def change_behavior(self, bot_id: str, behavior_name: str) -> None:
+        """Solicita el cambio de comportamiento usando su nombre."""
         player = self.match_state["players"].get(bot_id)
         if player and player["team"] == self.team:
-            self.behavior_changes.append({"bot_id": bot_id, "new_script": new_script})
+            self.behavior_changes.append({"bot_id": bot_id, "behavior_name": behavior_name})
 
     # Primitivas de Lectura (Getters) - Comparte muchas con BotContext
     def get_team(self) -> str:
