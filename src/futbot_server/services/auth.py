@@ -28,8 +28,11 @@ async def register_user(
     existing_user = result.scalar_one_or_none()
     if existing_user is not None:
         if existing_user.onboarding_status == OnboardingState.PENDING_VERIFICATION:
-            # Lógica opcional: reenviar código automáticamente si existe pero no está verificado
-            pass
+            code = generate_verification_code()
+            await save_register_code(redis, str(existing_user.id), code)
+            background_tasks.add_task(send_verification_email, existing_user.email, code)
+            return {"message": "Código de verificación reenviado", "user_id": str(existing_user.id)}
+
         raise ConflictError(message="El nombre de usuario o email ya está en uso")
 
     user = User(
