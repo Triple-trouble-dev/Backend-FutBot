@@ -142,6 +142,7 @@ def run_dt_script(
         "get_team": context.get_team,
         "get_players_ids": context.get_players_ids,
         "get_match_time": context.get_match_time,
+        "get_substitutes_ids": context.get_substitutes_ids,
         "get_score": context.get_score,
         "get_ball_position": context.get_ball_position,
         "get_attributes": context.get_attributes,

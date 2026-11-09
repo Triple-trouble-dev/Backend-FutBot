@@ -151,35 +151,23 @@ class MatchController:
                         # 1. FLUJO USUARIO (Data enviada por WS)
                         pacss_entrante = in_data.get("pacss", {})
                         script_entrante = in_data.get("script", "move(0, 0)")
-                        behaviour_id_entrante = in_data.get("script_id")  # O la key que uses
+                        behaviour_id_entrante = in_data.get("script_id")
                     else:
-                        # 2. FLUJO DT (Buscar en DB)
-                        from futbot_server.models.player import Player
-
-                        async def fetch_suplente(target_id: str) -> Player:
-                            from futbot_server.core.database import AsyncSessionLocal
-                            from futbot_server.services.players import get_players_by_id_internal
-
-                            async with AsyncSessionLocal() as db:
-                                return await get_players_by_id_internal(db, target_id)
-
-                        try:
-                            loop = asyncio.get_running_loop()
-                            suplente_db = loop.run_until_complete(fetch_suplente(in_id))
-                        except RuntimeError:
-                            suplente_db = asyncio.run(fetch_suplente(in_id))
-
-                        pacss_entrante = {
-                            "power": suplente_db.power,
-                            "agility": suplente_db.agility,
-                            "control": suplente_db.control,
-                            "speed": suplente_db.speed,
-                            "strength": suplente_db.strength,
-                        }
-                        if suplente_db.behavior:
-                            script_entrante = suplente_db.behavior.code
-                            behaviour_id_entrante = suplente_db.behavior.id
+                        # 2. FLUJO DT (Buscar en memoria)
+                        suplente_data = state.get("substitutes", {}).get(in_id)
+                        if suplente_data:
+                            pacss_entrante = suplente_data.get("pacss", {})
+                            script_entrante = suplente_data.get("script", "move(0, 0)")
+                            behaviour_id_entrante = suplente_data.get("behaviour_id")
                         else:
+                            # Fallback de seguridad extrema
+                            pacss_entrante = {
+                                "power": 20,
+                                "agility": 20,
+                                "control": 20,
+                                "speed": 20,
+                                "strength": 20,
+                            }
                             script_entrante = "move(0, 0)"
                             behaviour_id_entrante = None
 
@@ -197,8 +185,13 @@ class MatchController:
                         "pacss": pacss_entrante,
                         "behaviour_id": behaviour_id_entrante,
                     }
+
                     self.orchestrator.pos_iniciales[in_id] = list(pos)
                     self.orchestrator.bot_scripts[in_id] = script_entrante
+
+                    # Eliminar de la lista de suplentes para que no pueda volver a entrar
+                    if in_id in state.get("substitutes", {}):
+                        del state["substitutes"][in_id]
 
                     if not is_pre_penales:
                         self.subs_count[team] += 1

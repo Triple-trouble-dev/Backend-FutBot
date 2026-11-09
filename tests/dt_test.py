@@ -20,6 +20,10 @@ def mock_match_state() -> dict[str, Any]:
             "bot_home_2": {"team": "home", "position": [250.0, 400.0]},
             "bot_away_1": {"team": "away", "position": [800.0, 300.0]},
         },
+        "substitutes": {
+            "bot_home_3": {"team": "home"},
+            "bot_away_nuevo": {"team": "away"},
+        },
         "goals": {"home": [0.0, 300.0], "away": [1000.0, 300.0]},
     }
 

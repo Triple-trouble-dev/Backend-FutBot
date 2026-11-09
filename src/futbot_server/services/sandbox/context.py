@@ -92,10 +92,17 @@ class DTContext:
     # Primitivas de Acción del DT
     def substitute_player(self, out_id: str, in_id: str) -> None:
         """Solicita un cambio de jugador. Se encolará para el próximo parate."""
-        player = self.match_state["players"].get(out_id)
+        player_out = self.match_state["players"].get(out_id)
+        player_in = self.match_state.get("substitutes", {}).get(in_id)
 
-        # Validamos que el jugador a sacar exista y pertenezca al equipo del DT
-        if player and player["team"] == self.team:
+        # Validamos que el jugador a sacar esté en cancha,
+        # el entrante sea suplente, y ambos pertenezcan al equipo
+        if (
+            player_out
+            and player_out["team"] == self.team
+            and player_in
+            and player_in["team"] == self.team
+        ):
             self.substitutions.append({"out_id": out_id, "in_id": in_id})
 
     def get_attributes(self, p: str) -> dict[str, int]:
@@ -127,3 +134,10 @@ class DTContext:
 
     def get_ball_position(self) -> list[float]:
         return cast(list[float], self.match_state["ball"]["position"])
+
+    def get_substitutes_ids(self) -> list[str]:
+        return [
+            pid
+            for pid, p in self.match_state.get("substitutes", {}).items()
+            if p["team"] == self.team
+        ]
