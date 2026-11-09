@@ -1427,3 +1427,122 @@ async def test_run_league_rounds_does_not_sleep_after_last_round():
         await run_league_rounds("league-1", match_duration=300)
 
     mock_sleep.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------------
+# Endpoint: GET /leagues/{id}/fixtures
+# ---------------------------------------------------------------------------------
+
+
+async def _make_http_get_fixtures(
+    league_id: str,
+    user: User | None = None,
+    mock_db: AsyncMock | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, Any]:
+    if user is not None:
+        app.dependency_overrides[get_current_user] = lambda: user
+    else:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    if mock_db is not None:
+
+        async def _override_db() -> AsyncGenerator[AsyncMock, None]:
+            yield mock_db
+
+        app.dependency_overrides[get_db_session] = _override_db
+    else:
+        app.dependency_overrides.pop(get_db_session, None)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get(f"/leagues/{league_id}/fixtures", headers=headers)
+            return response.status_code, response.json()
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_route_get_league_fixtures_unauthorized_401() -> None:
+    status_code, body = await _make_http_get_fixtures(
+        league_id="some-league-id",
+        user=None,
+    )
+    assert status_code == 401
+    assert body.get("error") == "UNAUTHORIZED"
+
+
+@pytest.mark.asyncio
+async def test_route_get_league_fixtures_not_found_404() -> None:
+    user = User(id="user-auth-1", username="jugador1")
+    mock_db = _make_mock_db(league=None)
+
+    status_code, body = await _make_http_get_fixtures(
+        league_id="inexistent", user=user, mock_db=mock_db
+    )
+    assert status_code == 404
+    assert body.get("error") == "NOT_FOUND"
+
+
+@pytest.mark.asyncio
+async def test_route_get_league_fixtures_pending_409() -> None:
+    user = User(id="user-auth-1", username="jugador1")
+    league = _make_sample_league(status=LeagueStatus.PENDING)
+    mock_db = _make_mock_db(league=league)
+
+    status_code, body = await _make_http_get_fixtures(
+        league_id=league.id, user=user, mock_db=mock_db
+    )
+    assert status_code == 409
+    assert body.get("error") == "CONFLICT"
+
+
+@pytest.mark.asyncio
+async def test_route_get_league_fixtures_success_200_grouping_and_masking() -> None:
+    user = User(id="user-auth-1", username="jugador1")
+    league = _make_sample_league(status=LeagueStatus.IN_PROGRESS)
+
+    # Crear partidos falsos
+    m1 = _make_match("m1", league.id, round_number=1, status=MatchStatus.FINISHED)
+    m1.home_score = 2
+    m1.away_score = 1
+
+    m2 = _make_match("m2", league.id, round_number=1, status=MatchStatus.IN_PROGRESS)
+    m2.home_score = 1
+    m2.away_score = 0
+
+    m3 = _make_match("m3", league.id, round_number=2, status=MatchStatus.SCHEDULED)
+    m3.home_score = 0
+    m3.away_score = 0
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = league
+
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = [m1, m2, m3]
+    mock_db.execute.return_value = mock_result
+
+    status_code, body = await _make_http_get_fixtures(
+        league_id=league.id, user=user, mock_db=mock_db
+    )
+
+    assert status_code == 200
+    assert len(body) == 2  # 2 rondas
+
+    # Ronda 1 (Múltiples estados, agrupados)
+    assert body[0]["number"] == 1
+    assert len(body[0]["matches"]) == 2
+
+    assert body[0]["matches"][0]["status"] == "finished"
+    assert body[0]["matches"][0]["home_score"] == 2
+    assert body[0]["matches"][0]["away_score"] == 1
+
+    assert body[0]["matches"][1]["status"] == "in_progress"
+    assert body[0]["matches"][1]["home_score"] is None
+    assert body[0]["matches"][1]["away_score"] is None
+
+    # Ronda 2 (Scheduled)
+    assert body[1]["number"] == 2
+    assert len(body[1]["matches"]) == 1
+    assert body[1]["matches"][0]["status"] == "scheduled"
+    assert body[1]["matches"][0]["home_score"] is None

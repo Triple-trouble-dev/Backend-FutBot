@@ -7,6 +7,7 @@ from enum import StrEnum
 
 class OnboardingState(StrEnum):
     ACCOUNT = "account"
+    PENDING_VERIFICATION = "pending_verification"
     CLUB = "club"
     PLAYERS = "players"
     LINEUP = "lineup"

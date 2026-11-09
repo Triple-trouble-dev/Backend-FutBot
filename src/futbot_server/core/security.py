@@ -1,9 +1,13 @@
+import hmac
+import random
 import re  # regular expreison
 import uuid  # para la blcklist
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 import jwt  # deco de tokens
+from fastapi import Depends
 from pwdlib import PasswordHash
 from redis.asyncio import Redis
 
@@ -12,6 +16,22 @@ from futbot_server.core.config import settings
 SECRET_KEY = settings.jwt_secret_key
 ALGORITHM = settings.jwt_algorithm
 ACCESS_TOKEN_EXPIRE_MINUTES = settings.access_token_expire_minutes
+
+
+# ------------------------------------
+# Cliente y Dependencia Redis --------
+# ------------------------------------
+redis_client = Redis.from_url(settings.redis_url)
+
+
+async def get_redis_session() -> AsyncGenerator[Redis, None]:
+    try:
+        yield redis_client
+    finally:
+        pass
+
+
+RedisDep = Annotated[Redis, Depends(get_redis_session)]
 
 # ------------------------------------
 # Utils de hasheo --------------------
@@ -63,3 +83,34 @@ async def blacklist_token(redis: Redis, payload: dict[str, Any]) -> None:
 
 async def is_token_blacklisted(redis: Redis, jti: str) -> bool:
     return await redis.exists(f"blacklist:{jti}") == 1
+
+
+# ----------------------------------
+# Utils de OTP ---------------------
+# ----------------------------------
+
+
+def generate_verification_code() -> str:
+    return f"{random.randint(0, 999999):06d}"
+
+
+async def save_register_code(redis: Redis, user_id: str, code: str) -> None:
+    # Expira en 15 minutos (900 segundos)
+    await redis.set(f"otp:register:{user_id}", code, ex=900)
+
+
+async def validate_register_code(redis: Redis, user_id: str, code_input: str) -> bool:
+    key = f"otp:register:{user_id}"
+    stored_code = await redis.get(key)
+
+    if stored_code is None:
+        return False
+
+    if isinstance(stored_code, bytes):
+        stored_code = stored_code.decode()
+
+    if hmac.compare_digest(stored_code, code_input):
+        await redis.delete(key)
+        return True
+
+    return False

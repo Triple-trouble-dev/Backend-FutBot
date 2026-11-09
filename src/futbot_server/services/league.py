@@ -32,9 +32,11 @@ from futbot_server.schemas.league import (
     HistoryMatchItem,
     HistoryMatchPaginatedResponse,
     HistoryMatchResult,
+    ItemRankingLeague,
     LeagueDetailResponse,
     LeagueItemResponse,
     LeagueResponse,
+    RankingLeague,
     Round,
     TeamDetailResponse,
 )
@@ -46,6 +48,71 @@ from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 ROUND_GAP_SECONDS = 300  # 5 minutos reales entre ronda y ronda
 
 
+async def get_ranking_by_league(
+    db: AsyncSession, league_id: str, current_user: User
+) -> RankingLeague:
+    league = await check_league_existance(db, league_id)
+
+    result = await db.execute(
+        select(LeagueMembership, Club)
+        .join(Club, Club.id == LeagueMembership.club_id)
+        .where(LeagueMembership.league_id == league.id)
+    )
+    rows = result.all()  # lista de tuplas (membership, club)
+
+    if league.status == LeagueStatus.IN_PROGRESS or league.status == LeagueStatus.FINISHED:
+        items = []
+        for membership, club in rows:
+            items.append(
+                ItemRankingLeague(
+                    position=0,  # se calcula luego
+                    club_id=club.id,
+                    name=club.name,
+                    avatar_url=club.avatar_url,
+                    points=membership.points,
+                    wins=membership.wins,
+                    draws=membership.draws,
+                    losses=membership.losses,
+                    goals_for=membership.goals_for,
+                    goals_against=membership.goals_against,
+                    is_user_club=current_user.club is not None and club.id == current_user.club.id,
+                )
+            )
+    else:
+        items = []
+        for _membership, club in rows:
+            items.append(
+                ItemRankingLeague(
+                    position=0,  # luego se da una posicion por dar
+                    club_id=club.id,
+                    name=club.name,
+                    avatar_url=club.avatar_url,
+                    points=0,
+                    wins=0,
+                    draws=0,
+                    losses=0,
+                    goals_for=0,
+                    goals_against=0,
+                    is_user_club=current_user.club is not None and club.id == current_user.club.id,
+                )
+            )
+
+    ranking = sorted(items, key=_ranking_key)
+    i = 1
+    for item in ranking:
+        item.position = i
+        i += 1
+
+    return RankingLeague(items=ranking)
+
+
+# -------------------AUX----------------------
+def _ranking_key(item: ItemRankingLeague) -> tuple[int, int, int, str]:
+    # los - son para que termine ordenado de mayor a menor
+    return (-item.points, -item.goals_for, item.goals_against, item.club_id)
+
+
+# -----------------------------------------
 async def get_lineup_by_league(
     db: AsyncSession, league_id: str, current_user: User
 ) -> LineupSchema:
@@ -146,14 +213,21 @@ async def get_fixture(db: AsyncSession, league_id: str) -> list[Round]:
     fixture = []
 
     # recordar!! group es (clave, iterable_de_elementos), groupby siempre recibe un invocador
-    for group in groupby(matches, key=get_round):
-        round_number = group[0]
-        round_matches = group[1]
+    for round_number, group in groupby(matches, key=lambda m: m.round):
+        round_matches = list(group)
+
+        # Enmascarar resultados si el partido no ha terminado
+        for match in round_matches:
+            if match.status in (MatchStatus.SCHEDULED, MatchStatus.IN_PROGRESS):
+                match.home_score = None
+                match.away_score = None
+
+                match.home_penalty_score = None
+                match.away_penalty_score = None
 
         round_obj = Round(
             number=round_number,
-            # un iterador no almacena en memoria, si no los guardamos se pierde
-            matches=list(round_matches),
+            matches=round_matches,
         )
         fixture.append(round_obj)
     return fixture
@@ -756,8 +830,8 @@ async def run_single_match(match_id: str, match_duration: int) -> None:
             Match,
             match_id,
             options=[
-                selectinload(Match.home_club_id),
-                selectinload(Match.away_club_id),
+                selectinload(Match.home_club),
+                selectinload(Match.away_club),
                 selectinload(Match.home_lineup)
                 .selectinload(Lineup.lineup_players)
                 .selectinload(LineupPlayer.player),
@@ -981,3 +1055,21 @@ async def get_league_matches_endpoint(
         )
 
     return HistoryMatchPaginatedResponse(items=items, total_pages=calc.total_pages)
+
+
+async def get_league_fixtures_service(
+    db: AsyncSession, league_id: str, current_user: User
+) -> list[Round]:
+
+    # Verificar existencia (devuelve 404 si no existe)
+    league = await db.get(League, league_id)
+    if league is None:
+        raise NotFoundError(message="La liga no existe")
+
+    # Verificar estado (devuelve 409 si está en pending)
+    if league.status == LeagueStatus.PENDING:
+        raise ConflictError(message="La liga todavía no tiene partidos generados")
+
+    fixture = await get_fixture(db, league_id)
+
+    return fixture

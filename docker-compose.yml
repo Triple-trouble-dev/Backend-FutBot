@@ -89,6 +89,12 @@ services:
         condition: service_healthy
     command: bash -c "alembic upgrade head && uvicorn futbot_server.main:app --host 0.0.0.0 --port 8000 --reload"
 
+  mailpit:
+      image: axllent/mailpit
+      container_name: mailpit
+      ports:
+        - "8025:8025" # Interfaz Web (entras desde tu navegador)
+        - "1025:1025"
 
 volumes:
   postgres_data:
