@@ -383,13 +383,20 @@ async def get_league_membership(
     league_id: str,
     club_id: str,
 ) -> LeagueMembership:
-    # Buscamos la membresía del club en la liga para obtener el lineup_id
+
     membership_query = await db.execute(
-        select(LeagueMembership).where(
+        select(LeagueMembership)
+        .options(
+            selectinload(LeagueMembership.lineup)
+            .selectinload(Lineup.lineup_players)
+            .selectinload(LineupPlayer.player)
+        )
+        .where(
             LeagueMembership.league_id == league_id,
             LeagueMembership.club_id == club_id,
         )
     )
+
     membership = membership_query.scalar_one_or_none()
 
     if membership is None:
