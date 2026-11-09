@@ -73,6 +73,7 @@ def build_join_mocks(enrolled_club_ids):
 
     mock_db = AsyncMock()
     mock_db.get.return_value = league
+    mock_db.add = MagicMock()
 
     clubs_result = MagicMock()
     clubs_result.scalars.return_value.all.return_value = enrolled_club_ids
@@ -176,6 +177,7 @@ async def test_start_league_service_success_sets_status_in_progress():
     league = MagicMock(status=LeagueStatus.PENDING, match_duration=180)
     mock_db = AsyncMock()
     mock_db.get.return_value = league
+    mock_db.add_all = MagicMock()
 
     query_result = MagicMock()
     query_result.scalars.return_value.all.return_value = [
@@ -197,6 +199,7 @@ async def test_start_league_service_success_creates_all_matches():
     league = MagicMock(status=LeagueStatus.PENDING, match_duration=180)
     mock_db = AsyncMock()
     mock_db.get.return_value = league
+    mock_db.add_all = MagicMock()
 
     query_result = MagicMock()
     query_result.scalars.return_value.all.return_value = [
@@ -220,6 +223,7 @@ async def test_start_league_service_success_commits():
     league = MagicMock(status=LeagueStatus.PENDING, match_duration=180)
     mock_db = AsyncMock()
     mock_db.get.return_value = league
+    mock_db.add_all = MagicMock()
 
     query_result = MagicMock()
     query_result.scalars.return_value.all.return_value = [
@@ -240,6 +244,7 @@ async def test_start_league_service_fetches_league():
     league = MagicMock(status=LeagueStatus.PENDING, match_duration=180)
     mock_db = AsyncMock()
     mock_db.get.return_value = league
+    mock_db.add_all = MagicMock()
 
     query_result = MagicMock()
     query_result.scalars.return_value.all.return_value = [
