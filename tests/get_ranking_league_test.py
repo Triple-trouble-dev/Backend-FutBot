@@ -1,8 +1,10 @@
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from futbot_server.services.league import get_ranking_by_league
+import pytest
+
 from futbot_server.models import LeagueStatus
+from futbot_server.services.league import get_ranking_by_league
+
 
 def make_membership_and_club(club_id, name, points, wins, draws, losses, goals_for, goals_against):
     club = MagicMock()
@@ -18,7 +20,6 @@ def make_membership_and_club(club_id, name, points, wins, draws, losses, goals_f
     membership.goals_for = goals_for
     membership.goals_against = goals_against
     return membership, club
-
 
 
 def mock_db(rows):
@@ -48,8 +49,12 @@ def make_user(club_id=None):
 @pytest.mark.asyncio
 async def test_ranking_sorts_by_points_then_goal_difference():
     rows = [
-        make_membership_and_club("club-b", "River", points=10, wins=3, draws=1, losses=0, goals_for=5, goals_against=3),
-        make_membership_and_club("club-a", "Boca", points=10, wins=3, draws=1, losses=0, goals_for=8, goals_against=3),
+        make_membership_and_club(
+            "club-b", "River", points=10, wins=3, draws=1, losses=0, goals_for=5, goals_against=3
+        ),
+        make_membership_and_club(
+            "club-a", "Boca", points=10, wins=3, draws=1, losses=0, goals_for=8, goals_against=3
+        ),
     ]
     db = mock_db(rows)
     user = make_user()
@@ -68,7 +73,11 @@ async def test_ranking_sorts_by_points_then_goal_difference():
 # ---------------------------------------------------------
 @pytest.mark.asyncio
 async def test_ranking_league_not_started_returns_zeroed_stats():
-    rows = [make_membership_and_club("club-a", "Boca", points=99, wins=10, draws=0, losses=0, goals_for=50, goals_against=1)]
+    rows = [
+        make_membership_and_club(
+            "club-a", "Boca", points=99, wins=10, draws=0, losses=0, goals_for=50, goals_against=1
+        )
+    ]
     db = mock_db(rows)
     user = make_user()
 
@@ -87,7 +96,11 @@ async def test_ranking_league_not_started_returns_zeroed_stats():
 # ---------------------------------------------------------
 @pytest.mark.asyncio
 async def test_ranking_marks_is_user_club():
-    rows = [make_membership_and_club("club-1", "Boca", points=10, wins=3, draws=1, losses=0, goals_for=5, goals_against=3)]
+    rows = [
+        make_membership_and_club(
+            "club-1", "Boca", points=10, wins=3, draws=1, losses=0, goals_for=5, goals_against=3
+        )
+    ]
     db = mock_db(rows)
     user = make_user(club_id="club-1")
 
