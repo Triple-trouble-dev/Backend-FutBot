@@ -28,3 +28,13 @@ class AuthResponse(BaseModel):
     is_verified: bool
     email: str | None
     token: str
+
+
+class PasswordResetRequest(BaseModel):
+    email: str = Field(min_length=7, max_length=320)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    email: str = Field(min_length=7, max_length=320)
+    code: str
+    password: str = Field(min_length=8)

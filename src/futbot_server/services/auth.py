@@ -3,13 +3,15 @@ from redis.asyncio import Redis
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from futbot_server.core.email import send_verification_email
+from futbot_server.core.email import send_password_reset_email, send_verification_email
 from futbot_server.core.exceptions import ConflictError, NotFoundError, UnauthorizedError
 from futbot_server.core.security import (
     create_access_token,
     generate_verification_code,
     hash_password,
+    save_password_reset_code,
     save_register_code,
+    validate_password_reset_code,
     validate_register_code,
     verify_password,
 )
@@ -105,3 +107,36 @@ async def resend_verification_code(
     background_tasks.add_task(send_verification_email, user.email, code)
 
     return {"message": "Código de verificación enviado", "user_id": str(user.id)}
+
+
+async def request_password_reset(
+    db: AsyncSession, email: str, redis: Redis, background_tasks: BackgroundTasks
+) -> dict[str, str]:
+    user = await db.scalar(select(User).where(User.email == email))
+
+    if user is None:
+        raise NotFoundError(message="Usuario no encontrado")
+
+    code = generate_verification_code()
+    await save_password_reset_code(redis, email, code)
+    background_tasks.add_task(send_password_reset_email, email, code)
+
+    return {"message": "Código de recuperación enviado"}
+
+
+async def reset_password(
+    db: AsyncSession, redis: Redis, email: str, code: str, new_password: str
+) -> dict[str, str]:
+    is_valid = await validate_password_reset_code(redis, email, code)
+    if not is_valid:
+        raise UnauthorizedError(message="Código inválido o expirado")
+
+    user = await db.scalar(select(User).where(User.email == email))
+    if user is None:
+        raise NotFoundError(message="Usuario no encontrado")
+
+    # Hashear la nueva contraseña y actualizar el usuario
+    user.password_hash = hash_password(new_password)
+    await db.commit()
+
+    return {"message": "Contraseña actualizada exitosamente"}

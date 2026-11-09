@@ -21,9 +21,6 @@ class TeamDetailResponse(BaseModel):
     avatar_url: str
 
 
-# Pydantic no entiende de tablas de SQLAlchemy,
-# necesita saber su estructura para hacer validaciones
-# => aca entra el schema
 # from atributes permite que pydantic arme el matchSchema de algo mas que no sea un schema
 class MatchSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -119,3 +116,28 @@ class LeagueResponse(BaseModel):
     is_private: bool
     status: str
     decided_by_penalties: bool
+
+
+# -----------------------------------
+# Historial de partidos de una liga
+# -----------------------------------
+
+
+class HistoryMatchResult(BaseModel):
+    home_score: int
+    away_score: int
+
+
+class HistoryMatchItem(BaseModel):
+    match_id: str
+    round: int | None
+    by_penalties: bool
+    home_club: TeamDetailResponse
+    away_club: TeamDetailResponse
+    status: MatchStatus
+    result: HistoryMatchResult | None
+
+
+class HistoryMatchPaginatedResponse(BaseModel):
+    items: list[HistoryMatchItem]
+    total_pages: int = Field(serialization_alias="totalPages")

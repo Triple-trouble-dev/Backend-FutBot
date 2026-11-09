@@ -4,7 +4,7 @@ from itertools import groupby
 from typing import Any
 
 from fastapi.logger import logger
-from sqlalchemy import delete, desc, select
+from sqlalchemy import delete, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -26,9 +26,13 @@ from futbot_server.core.security import hash_password, verify_password
 from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.competition import League, LeagueMembership, Match
 from futbot_server.models.enums import LeagueStatus, LineupRole, MatchStatus, MatchType
+from futbot_server.models.player import Player
 from futbot_server.models.user import User
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
+    HistoryMatchItem,
+    HistoryMatchPaginatedResponse,
+    HistoryMatchResult,
     ItemRankingLeague,
     LeagueDetailResponse,
     LeagueItemResponse,
@@ -39,10 +43,15 @@ from futbot_server.schemas.league import (
 )
 from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
 from futbot_server.services.lineup import get_starting_position
-from futbot_server.services.match import update_club_statistics, update_league_membership
+from futbot_server.services.match import (
+    active_matches,
+    run_match_task,
+)
+from futbot_server.services.sandbox.livematch import MatchController
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
-ROUND_GAP_SECONDS = 300  # 5 minutos reales entre ronda y ronda
+active_league_tasks: dict[str, asyncio.Task[None]] = {}
+ROUND_GAP_SECONDS = 120  # 2 minutos reales entre ronda y ronda
 
 
 async def get_ranking_by_league(
@@ -581,7 +590,7 @@ async def start_league_as_host_service(
     db: AsyncSession, league_id: str, current_user: User
 ) -> None:
     # para la solicitud del usuario
-    league = await db.get(League, league_id)
+    league = await check_league_existance(db, league_id)
 
     if league is None:
         raise NotFoundError(message="La liga no existe")
@@ -595,10 +604,7 @@ async def start_league_as_host_service(
 # ------------------------------------------
 async def start_league_service(db: AsyncSession, league_id: str) -> None:
     # para la solicitud del sistema, cuando se llena la liga (esta peticion "la hace el club")
-    league = await db.get(League, league_id, with_for_update=True)
-
-    if league is None:
-        raise NotFoundError(message="La liga no existe")
+    league = await check_league_existance(db, league_id)
 
     if league.status != LeagueStatus.PENDING:
         raise ConflictError(message="La liga ya ha comenzado o finalizado")
@@ -644,10 +650,9 @@ async def start_league_service(db: AsyncSession, league_id: str) -> None:
     league.status = LeagueStatus.IN_PROGRESS
     await db.commit()
 
-    # create task lanza la corrutina sin esperar a que vuelva. Se ejecuta en "segundo plano"
-    # si hicieramos await, el endpoint se clavaría a esperar que termine toda la liga
-    asyncio.create_task(
-        run_league_rounds(league_id, league.match_duration, league.decided_by_penalties)
+    league_task_key = f"league:{league_id}"
+    active_league_tasks[league_task_key] = asyncio.create_task(
+        run_league_rounds(league_id, league.match_duration)
     )
 
 
@@ -869,10 +874,12 @@ async def run_single_match(
                 selectinload(Match.away_club),
                 selectinload(Match.home_lineup)
                 .selectinload(Lineup.lineup_players)
-                .selectinload(LineupPlayer.player),
+                .selectinload(LineupPlayer.player)
+                .selectinload(Player.behavior),
                 selectinload(Match.away_lineup)
                 .selectinload(Lineup.lineup_players)
-                .selectinload(LineupPlayer.player),
+                .selectinload(LineupPlayer.player)
+                .selectinload(Player.behavior),
             ],
         )
 
@@ -891,21 +898,16 @@ async def run_single_match(
             dt_scripts=dt_codes,
             penales=decided_by_penalties,
         )
+        controller = MatchController(orchestrator)
+
+        active_matches[match_id] = {"orchestrator": orchestrator, "controller": controller}
 
         match.status = MatchStatus.IN_PROGRESS
         await db.commit()
 
         await orchestrator.run()
 
-        match.status = MatchStatus.FINISHED
-        match.home_score = orchestrator.state["score"]["home"]
-        match.away_score = orchestrator.state["score"]["away"]
-        match.match_time = orchestrator.state["match_time"]
-
-        # Actualizar membership y stats
-        await update_league_membership(db, match)
-        await update_club_statistics(db, match)
-        await db.commit()
+        await run_match_task(match_id, db, orchestrator, controller)
 
 
 # ------------------------------------------
@@ -1001,6 +1003,102 @@ async def delete_not_started_league_endpoint(db: AsyncSession, league_id: str, u
         await db.execute(delete(Lineup).where(Lineup.id.in_(lineup_ids)))
 
     await db.commit()
+
+
+# -----------------------------------------
+# Endpoint: GET /leagues/{id}/matches
+# -----------------------------------------
+
+
+async def get_league_matches_endpoint(
+    db: AsyncSession,
+    league_id: str,
+    page: int | None,
+    page_size: int | None,
+) -> HistoryMatchPaginatedResponse:
+
+    # Validar paginacion
+    if page is not None and page < 1:
+        raise BadRequestError("page debe ser mayor o igual a 1")
+    if page_size is not None and page_size < 1:
+        raise BadRequestError("pageSize debe ser mayor o igual a 1")
+
+    # La liga existe
+    await check_league_existance(db, league_id)
+
+    # Primero pagino luego traigo los items, para no traer cosas de mas
+    total_matches_from_league = (
+        await db.execute(
+            select(func.count()).select_from(Match).where(Match.league_id == league_id)
+        )
+    ).scalar_one()
+
+    calc = calculate_pagination(page, page_size, total_matches_from_league)
+
+    # Traigo los partidos con sus relaciones, solo los pedidos en la paginacion
+    matches = (
+        (
+            await db.execute(
+                select(Match)
+                .options(selectinload(Match.home_club), selectinload(Match.away_club))
+                .where(Match.league_id == league_id)
+                .order_by(Match.round.desc(), Match.id.desc())
+                .offset(calc.offset)
+                .limit(calc.page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    # Armo los items:
+    items = []
+
+    for a_match in matches:
+        is_finished = a_match.status == MatchStatus.FINISHED
+
+        # los is not None son para mypy que se enoja
+        if is_finished and a_match.home_score is not None and a_match.away_score is not None:
+            result = HistoryMatchResult(
+                home_score=a_match.home_score,
+                away_score=a_match.away_score,
+            )
+        else:
+            result = None
+
+        # Se definio por pensales? <=> termino  y los penales son >0
+        by_penalties = (
+            is_finished
+            and a_match.home_penalty_score is not None  # Para mypy
+            and a_match.away_penalty_score is not None  # Para mypy
+            and (a_match.home_penalty_score > 0 or a_match.away_penalty_score > 0)
+        )
+
+        home_club = TeamDetailResponse(
+            club_id=a_match.home_club.id,
+            name=a_match.home_club.name,
+            avatar_url=a_match.home_club.avatar_url,
+        )
+
+        away_club = TeamDetailResponse(
+            club_id=a_match.away_club.id,
+            name=a_match.away_club.name,
+            avatar_url=a_match.away_club.avatar_url,
+        )
+
+        items.append(
+            HistoryMatchItem(
+                match_id=a_match.id,
+                round=a_match.round,
+                by_penalties=by_penalties,
+                home_club=home_club,
+                away_club=away_club,
+                status=a_match.status,
+                result=result,
+            )
+        )
+
+    return HistoryMatchPaginatedResponse(items=items, total_pages=calc.total_pages)
 
 
 async def get_league_fixtures_service(
