@@ -241,7 +241,7 @@ async def match_stream_service(
                         )
                         continue
 
-                controller.handle_change_behavior(bot_id, data["new_script"])
+                controller.handle_change_behavior(bot_id, data["new_script"], new_script_id)
 
             elif action == "substitute_player" and watcher is not WatcherStatus.EXTERNAL:
                 out_id = data.get("out_id")
