@@ -42,6 +42,7 @@ async def register_user(
     )
 
     db.add(user)
+    user.onboarding_status = OnboardingState.PENDING_VERIFICATION
     await db.commit()
     await db.refresh(user)
 

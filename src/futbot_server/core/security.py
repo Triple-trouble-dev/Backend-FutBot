@@ -1,3 +1,4 @@
+import hmac
 import random
 import re  # regular expreison
 import uuid  # para la blcklist
@@ -102,7 +103,14 @@ async def validate_register_code(redis: Redis, user_id: str, code_input: str) ->
     key = f"otp:register:{user_id}"
     stored_code = await redis.get(key)
 
-    if stored_code and stored_code == code_input:
+    if stored_code is None:
+        return False
+
+    if isinstance(stored_code, bytes):
+        stored_code = stored_code.decode()
+
+    if hmac.compare_digest(stored_code, code_input):
         await redis.delete(key)
         return True
+
     return False
