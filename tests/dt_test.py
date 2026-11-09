@@ -53,7 +53,7 @@ def test_dt_context_change_behavior_own_player(mock_match_state):
 
     assert len(ctx.behavior_changes) == 1
     assert ctx.behavior_changes[0]["bot_id"] == "bot_home_1"
-    assert ctx.behavior_changes[0]["new_script"] == "nuevo_script_aqui"
+    assert ctx.behavior_changes[0]["behavior_name"] == "nuevo_script_aqui"
 
 
 def test_dt_context_change_behavior_enemy_player_rejected(mock_match_state):
@@ -67,18 +67,17 @@ def test_dt_context_change_behavior_enemy_player_rejected(mock_match_state):
 
 def test_dt_context_substitute_own_player(mock_match_state):
     ctx = DTContext("away", mock_match_state)
-    ctx.substitute_player("bot_away_1", "bot_away_nuevo", {"speed": 50}, "script_nuevo")
+    ctx.substitute_player("bot_away_1", "bot_away_nuevo")
 
     assert len(ctx.substitutions) == 1
     assert ctx.substitutions[0]["out_id"] == "bot_away_1"
     assert ctx.substitutions[0]["in_id"] == "bot_away_nuevo"
-    assert ctx.substitutions[0]["in_data"]["pacss"]["speed"] == 50
 
 
 def test_dt_context_substitute_enemy_player_rejected(mock_match_state):
     ctx = DTContext("away", mock_match_state)
     # Intenta sacar a un jugador de "home"
-    ctx.substitute_player("bot_home_1", "bot_away_nuevo", {}, "script")
+    ctx.substitute_player("bot_home_1", "bot_away_nuevo")
 
     # La lista debe permanecer vacía
     assert len(ctx.substitutions) == 0
@@ -92,9 +91,8 @@ def test_dt_context_substitute_enemy_player_rejected(mock_match_state):
 def test_run_dt_script_valid(mock_match_state):
     # Un script de DT normal
     code = """
-if get_match_time() > 5.0:
-    change_behavior("bot_home_1", "agresivo")
-    substitute_player("bot_home_2", "bot_home_3", {"power": 99}, "defensivo")
+change_behavior("bot_home_1", "agresivo")
+substitute_player("bot_home_2", "bot_home_3")
 """
     actions = run_dt_script(code, "home", mock_match_state)
 
