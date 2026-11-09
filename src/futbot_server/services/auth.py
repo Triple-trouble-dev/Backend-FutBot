@@ -26,8 +26,13 @@ async def register_user(
     )
     # Extraer el dato que necesito (User o None), execute devuelve un obj Result
     existing_user = result.scalar_one_or_none()
+
     if existing_user is not None:
-        raise ConflictError(message="El nombre de usuario o email ya está en uso")
+        if existing_user.username == data.username:
+            raise ConflictError(message="El nombre de usuario ya está en uso")
+
+        if existing_user.email == data.email:
+            raise ConflictError(message="El email ya está en uso")
 
     user = User(
         username=data.username,

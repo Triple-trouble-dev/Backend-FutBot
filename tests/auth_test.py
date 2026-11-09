@@ -37,9 +37,12 @@ async def test_register_user_success():
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_register_user_duplicate_username():
-    # Usuario existente
+    # Creamos el mock del usuario y le asignamos el username conflictivo
+    mock_user = MagicMock()
+    mock_user.username = "marti"
+
     mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = MagicMock()
+    mock_result.scalar_one_or_none.return_value = mock_user
 
     mock_db = AsyncMock()
     mock_db.execute.return_value = mock_result
@@ -52,9 +55,7 @@ async def test_register_user_duplicate_username():
     with pytest.raises(ConflictError) as exc_info:
         await register_user(mock_db, data, mock_redis, mock_bg_tasks)
 
-    assert "El nombre de usuario o email ya está en uso" in str(exc_info.value)
-
-    # La tarea de enviar el mail no debe llamarse si hay conflicto
+    assert "El nombre de usuario ya está en uso" in str(exc_info.value)
     mock_bg_tasks.add_task.assert_not_called()
 
 
@@ -99,3 +100,31 @@ async def test_confirm_registration_success():
     # Confirmamos que este paso sí devuelve el JWT final
     assert isinstance(token, str)
     mock_db.commit.assert_called_once()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_register_user_duplicate_email():
+    # Creamos el mock del usuario con un username distinto pero el mismo email
+    mock_user = MagicMock()
+    mock_user.username = "otro_usuario"
+    mock_user.email = "marti@example.com"
+
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = mock_user
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    mock_redis = AsyncMock()
+    mock_bg_tasks = MagicMock()
+
+    data = UserRegisterRequest(username="marti", email="marti@example.com", password="Test1234")
+
+    with pytest.raises(ConflictError) as exc_info:
+        await register_user(mock_db, data, mock_redis, mock_bg_tasks)
+
+    assert "El email ya está en uso" in str(exc_info.value)
+
+    # La tarea de enviar el mail no debe llamarse si hay conflicto
+    mock_bg_tasks.add_task.assert_not_called()
