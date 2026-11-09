@@ -60,6 +60,7 @@ async def test_create_club_success():
 
     mock_db = AsyncMock()
     mock_db.execute.return_value = mock_result
+    mock_db.add = MagicMock()
 
     with patch(
         "futbot_server.services.club.upload_avatar",

@@ -116,6 +116,7 @@ async def test_create_player_duplicate_number():
 
     mock_db = AsyncMock()
     mock_db.get.return_value = club
+    mock_db.add = MagicMock()  # add es síncrono
 
     mock_result = MagicMock()
     mock_result.scalar_one_or_none.return_value = MagicMock()
