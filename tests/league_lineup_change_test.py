@@ -137,6 +137,7 @@ async def test_change_league_lineup_success(
 ) -> None:
     # Preparación
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
     user = User(id="user-1", username="test")
     club = Club(id="club-1", lineup_id="default-lineup-id")
     league = _make_sample_league(status=LeagueStatus.IN_PROGRESS)
