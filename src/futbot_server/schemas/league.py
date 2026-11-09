@@ -127,7 +127,7 @@ class HistoryMatchItem(BaseModel):
     home_club: TeamDetailResponse
     away_club: TeamDetailResponse
     status: MatchStatus
-    result: HistoryMatchResult
+    result: HistoryMatchResult | None
 
 
 class HistoryMatchPaginatedResponse(BaseModel):
