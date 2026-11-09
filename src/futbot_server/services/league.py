@@ -48,7 +48,7 @@ from futbot_server.services.sandbox.livematch import MatchController
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
 active_league_tasks: dict[str, asyncio.Task[None]] = {}
-ROUND_GAP_SECONDS = 300  # 5 minutos reales entre ronda y ronda
+ROUND_GAP_SECONDS = 120  # 2 minutos reales entre ronda y ronda
 
 
 async def get_ranking_by_league(
