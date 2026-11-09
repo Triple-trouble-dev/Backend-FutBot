@@ -4,6 +4,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from futbot_server.models.enums import LeagueStatus, MatchStatus, MatchType
 from futbot_server.schemas.lineup import LineupSchema
+from futbot_server.schemas.ranking import ItemRankingResponse
+
+
+class ItemRankingLeague(ItemRankingResponse):
+    draws: int
+
+
+class RankingLeague(BaseModel):
+    items: list[ItemRankingLeague]
 
 
 class TeamDetailResponse(BaseModel):

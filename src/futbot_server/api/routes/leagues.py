@@ -9,6 +9,7 @@ from futbot_server.schemas.league import (
     LeagueDetailResponse,
     LeagueItemResponse,
     LeagueResponse,
+    RankingLeague,
     Round,
 )
 from futbot_server.schemas.lineup import LineupSchema
@@ -19,6 +20,7 @@ from futbot_server.services.league import (
     get_league_detail,
     get_league_fixtures_service,
     get_lineup_by_league,
+    get_ranking_by_league,
     join_league_service,
     list_leagues,
     quit_league,
@@ -30,6 +32,17 @@ router = APIRouter(prefix="/leagues", tags=["Ligas"])
 # Deuda tecnica: se usan status code HTTP
 
 
+@router.get("/{id}/ranking", response_model=RankingLeague, status_code=status.HTTP_200_OK)
+async def get_league_ranking(
+    id: str,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> RankingLeague:
+
+    return await get_ranking_by_league(db, id, current_user)
+
+
+# ---------------------------------------
 @router.get("/{id}/lineup", response_model=LineupSchema, status_code=200)
 async def get_league_lineup(
     id: str,
