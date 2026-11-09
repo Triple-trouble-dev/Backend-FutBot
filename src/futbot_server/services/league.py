@@ -26,6 +26,7 @@ from futbot_server.core.security import hash_password, verify_password
 from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.competition import League, LeagueMembership, Match
 from futbot_server.models.enums import LeagueStatus, LineupRole, MatchStatus, MatchType
+from futbot_server.models.player import Player
 from futbot_server.models.user import User
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
@@ -42,10 +43,15 @@ from futbot_server.schemas.league import (
 )
 from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
 from futbot_server.services.lineup import get_starting_position
-from futbot_server.services.match import update_club_statistics, update_league_membership
+from futbot_server.services.match import (
+    active_matches,
+    run_match_task,
+)
+from futbot_server.services.sandbox.livematch import MatchController
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
 
-ROUND_GAP_SECONDS = 300  # 5 minutos reales entre ronda y ronda
+active_league_tasks: dict[str, asyncio.Task[None]] = {}
+ROUND_GAP_SECONDS = 120  # 2 minutos reales entre ronda y ronda
 
 
 async def get_ranking_by_league(
@@ -584,7 +590,7 @@ async def start_league_as_host_service(
     db: AsyncSession, league_id: str, current_user: User
 ) -> None:
     # para la solicitud del usuario
-    league = await db.get(League, league_id)
+    league = await check_league_existance(db, league_id)
 
     if league is None:
         raise NotFoundError(message="La liga no existe")
@@ -598,10 +604,7 @@ async def start_league_as_host_service(
 # ------------------------------------------
 async def start_league_service(db: AsyncSession, league_id: str) -> None:
     # para la solicitud del sistema, cuando se llena la liga (esta peticion "la hace el club")
-    league = await db.get(League, league_id, with_for_update=True)
-
-    if league is None:
-        raise NotFoundError(message="La liga no existe")
+    league = await check_league_existance(db, league_id)
 
     if league.status != LeagueStatus.PENDING:
         raise ConflictError(message="La liga ya ha comenzado o finalizado")
@@ -647,9 +650,10 @@ async def start_league_service(db: AsyncSession, league_id: str) -> None:
     league.status = LeagueStatus.IN_PROGRESS
     await db.commit()
 
-    # create task lanza la corrutina sin esperar a que vuelva. Se ejecuta en "segundo plano"
-    # si hicieramos await, el endpoint se clavaría a esperar que termine toda la liga
-    asyncio.create_task(run_league_rounds(league_id, league.match_duration))
+    league_task_key = f"league:{league_id}"
+    active_league_tasks[league_task_key] = asyncio.create_task(
+        run_league_rounds(league_id, league.match_duration)
+    )
 
 
 # ------------------------------------------
@@ -834,10 +838,12 @@ async def run_single_match(match_id: str, match_duration: int) -> None:
                 selectinload(Match.away_club),
                 selectinload(Match.home_lineup)
                 .selectinload(Lineup.lineup_players)
-                .selectinload(LineupPlayer.player),
+                .selectinload(LineupPlayer.player)
+                .selectinload(Player.behavior),
                 selectinload(Match.away_lineup)
                 .selectinload(Lineup.lineup_players)
-                .selectinload(LineupPlayer.player),
+                .selectinload(LineupPlayer.player)
+                .selectinload(Player.behavior),
             ],
         )
 
@@ -851,21 +857,16 @@ async def run_single_match(match_id: str, match_duration: int) -> None:
         orchestrator = MatchOrchestrator(
             state, bot_scripts, tps=30, duracion=match_duration, dt_scripts=dt_codes
         )
+        controller = MatchController(orchestrator)
+
+        active_matches[match_id] = {"orchestrator": orchestrator, "controller": controller}
 
         match.status = MatchStatus.IN_PROGRESS
         await db.commit()
 
         await orchestrator.run()
 
-        match.status = MatchStatus.FINISHED
-        match.home_score = orchestrator.state["score"]["home"]
-        match.away_score = orchestrator.state["score"]["away"]
-        match.match_time = orchestrator.state["match_time"]
-
-        # Actualizar membership y stats
-        await update_league_membership(db, match)
-        await update_club_statistics(db, match)
-        await db.commit()
+        await run_match_task(match_id, db, orchestrator, controller)
 
 
 # ------------------------------------------
