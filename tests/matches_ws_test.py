@@ -40,6 +40,7 @@ def override_get_current_user():
 
 def override_get_db():
     mock_db = AsyncMock()
+    mock_db.add = MagicMock()
     mock_db.commit = AsyncMock()
 
     mock_result = MagicMock()
