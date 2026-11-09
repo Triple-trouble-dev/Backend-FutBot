@@ -155,6 +155,7 @@ async def create_match_service(db: AsyncSession, payload: MatchCreatePayload) ->
             .selectinload(LineupPlayer.player)
             .selectinload(Player.behavior)
         ],
+        populate_existing=True,
     )
 
     away_lineup = await db.get(
@@ -165,6 +166,7 @@ async def create_match_service(db: AsyncSession, payload: MatchCreatePayload) ->
             .selectinload(LineupPlayer.player)
             .selectinload(Player.behavior)
         ],
+        populate_existing=True,
     )
 
     substitutes: dict[str, dict[str, Any]] = {}
