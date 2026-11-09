@@ -114,3 +114,25 @@ async def validate_register_code(redis: Redis, user_id: str, code_input: str) ->
         return True
 
     return False
+
+
+async def save_password_reset_code(redis: Redis, email: str, code: str) -> None:
+    # Expira en 15 minutos (900 segundos)
+    await redis.set(f"otp:reset:{email}", code, ex=900)
+
+
+async def validate_password_reset_code(redis: Redis, email: str, code_input: str) -> bool:
+    key = f"otp:reset:{email}"
+    stored_code = await redis.get(key)
+
+    if stored_code is None:
+        return False
+
+    if isinstance(stored_code, bytes):
+        stored_code = stored_code.decode()
+
+    if hmac.compare_digest(stored_code, code_input):
+        await redis.delete(key)
+        return True
+
+    return False
