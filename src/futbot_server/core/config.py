@@ -20,6 +20,14 @@ class Settings(BaseSettings):
     s3_bucket_name: str = "futbot-uploads"
     s3_public_url_base: str = "http://localhost:9000/futbot-uploads"
 
+    mail_username: str = ""
+    mail_password: str = ""
+    mail_from: str = "no-reply@futbot.com"
+    mail_port: int = 1025
+    mail_server: str = "mailpit"  # o "localhost" si ejecutas FastAPI fuera de Docker
+    mail_starttls: bool = False
+    mail_ssl_tls: bool = False
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
