@@ -365,12 +365,16 @@ async def get_ten_matches(db: AsyncSession, club_id: str) -> list[ItemMatch]:
                 id=match.home_club_id,
                 name=match.home_club.name,
                 avatar_url=match.home_club.avatar_url,
+                primary_color=match.home_club.primary_color,
+                secondary_color=match.home_club.secondary_color,
                 score=match.home_score,
             ),
             away=AwayHelper(
                 id=match.away_club_id,
                 name=match.away_club.name,
                 avatar_url=match.away_club.avatar_url,
+                primary_color=match.away_club.primary_color,
+                secondary_color=match.away_club.secondary_color,
                 score=match.away_score,
             ),
         )

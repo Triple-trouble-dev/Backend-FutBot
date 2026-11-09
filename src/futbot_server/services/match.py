@@ -259,7 +259,7 @@ async def match_stream_service(
 
             elif action == "toggle_dt" and watcher is not WatcherStatus.EXTERNAL:
                 active = data.get("active")
-                controller.toggle_dt(team, active)
+                controller.handle_toggle_dt(team, active)
 
     except WebSocketDisconnect:
         controller.ws_manager.disconnect(websocket)
@@ -320,6 +320,8 @@ async def get_match_service(db: AsyncSession, match_id: str) -> MatchGetPayload:
             "id": str(match.home_club_id),
             "name": match.home_club.name,
             "avatar_url": match.home_club.avatar_url,
+            "primary_color": match.home_club.primary_color,
+            "secondary_color": match.home_club.secondary_color,
             "score": match.home_score,
             "lineup": map_lineup(match.home_lineup),
         },
@@ -327,6 +329,8 @@ async def get_match_service(db: AsyncSession, match_id: str) -> MatchGetPayload:
             "id": str(match.away_club_id),
             "name": match.away_club.name,
             "avatar_url": match.away_club.avatar_url,
+            "primary_color": match.away_club.primary_color,
+            "secondary_color": match.away_club.secondary_color,
             "score": match.away_score,
             "lineup": map_lineup(match.away_lineup),
         },
