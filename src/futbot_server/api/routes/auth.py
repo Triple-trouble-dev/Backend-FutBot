@@ -29,8 +29,10 @@ async def api_confirm_register(
 
 
 @router.post("/login", response_model=AuthResponse, status_code=200)
-async def login(data: UserLoginRequest, db: DbSessionDep) -> AuthResponse:
-    token = await login_user(db, data)
+async def login(
+    data: UserLoginRequest, db: DbSessionDep, redis: RedisDep, background_tasks: BackgroundTasks
+) -> AuthResponse:
+    token = await login_user(db, data, redis, background_tasks)
     return AuthResponse(token=token)
 
 

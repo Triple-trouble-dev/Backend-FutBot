@@ -27,12 +27,6 @@ async def register_user(
     # Extraer el dato que necesito (User o None), execute devuelve un obj Result
     existing_user = result.scalar_one_or_none()
     if existing_user is not None:
-        if existing_user.onboarding_status == OnboardingState.PENDING_VERIFICATION:
-            code = generate_verification_code()
-            await save_register_code(redis, str(existing_user.id), code)
-            background_tasks.add_task(send_verification_email, existing_user.email, code)
-            return {"message": "Código de verificación reenviado", "user_id": str(existing_user.id)}
-
         raise ConflictError(message="El nombre de usuario o email ya está en uso")
 
     user = User(
@@ -69,15 +63,21 @@ async def confirm_registration(db: AsyncSession, redis: Redis, user_id: str, cod
     return create_access_token(str(user.id))
 
 
-async def login_user(db: AsyncSession, data: UserLoginRequest) -> str:
+async def login_user(
+    db: AsyncSession, data: UserLoginRequest, redis: Redis, background_tasks: BackgroundTasks
+) -> str:
     user = await db.scalar(select(User).where(User.username == data.username))
 
     if user is None:
         raise UnauthorizedError(message="Usuario o contraseña incorrectos")
 
     if verify_password(data.password, user.password_hash):
-        token = create_access_token(str(user.id))
-        return token
+        if user.onboarding_status == OnboardingState.PENDING_VERIFICATION:
+            response = await resend_verification_code(db, user.email, redis, background_tasks)
+            return response["user_id"]
+        else:
+            token = create_access_token(str(user.id))
+            return token
 
     raise UnauthorizedError(message="Usuario o contraseña incorrectos")
 
