@@ -35,7 +35,6 @@ class MatchSchema(BaseModel):
     home_penalty_score: int | None
     away_penalty_score: int | None
     created_at: datetime
-    updated_at: datetime
 
 
 class Round(BaseModel):
