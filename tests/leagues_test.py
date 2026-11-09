@@ -1324,23 +1324,37 @@ async def test_run_single_match_marks_finished_with_final_score():
     mock_result.scalars.return_value.all.return_value = []
     mock_db.execute.return_value = mock_result
 
+    # por default, todo lo que cuelga de un AsyncMock es
+    # AsyncMock también, en cascada infinita
+    # -> hay que decir explícitamente “esto es una lista de verdad”
+    # para los atributos puntuales que el código va a usar
+    # con semántica no de mock.
     mock_orchestrator = AsyncMock()
     mock_orchestrator.state = {"score": {"home": 2, "away": 1}, "match_time": 300.0}
+    mock_orchestrator.en_state_emit = []
+    mock_orchestrator.en_gol = []
+    mock_orchestrator.en_pausa = []
+    mock_orchestrator.en_dt_sub = []
+    mock_orchestrator.en_dt_behavior = []
 
     with (
         patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
         patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
-        patch("futbot_server.services.league.update_league_membership", new=AsyncMock()),
+        patch(
+            "futbot_server.services.league.run_match_task", new=AsyncMock()
+        ) as mock_run_match_task,
     ):
-        # __aenter__ es lo que devuelve "async with algo() as db": no es algo() en sí,
-        # es el resultado de llamar a algo().__aenter__().
         mock_session_local.return_value.__aenter__.return_value = mock_db
 
         await run_single_match("match-1", match_duration=300)
 
-    assert mock_match.status == MatchStatus.FINISHED
-    assert mock_match.home_score == 2
-    assert mock_match.away_score == 1
+        # run_single_match ya no marca finisheed ni guarda el score: le delega
+        # ese trabajo a run_match_task -> verificamos que se lo
+        # llamó con el match, orchestrator y controller correctos.
+        mock_run_match_task.assert_awaited_once()
+        call_args = mock_run_match_task.await_args.args
+        assert call_args[0] == "match-1"
+        assert call_args[2] is mock_orchestrator
 
 
 # ---------------------------------------------------------------------------------
@@ -1358,7 +1372,12 @@ async def test_run_single_match_sets_in_progress_before_running():
     mock_db.execute.return_value = mock_result
 
     mock_orchestrator = AsyncMock()
-    mock_orchestrator.state = {"score": {"home": 0, "away": 0}, "match_time": 0.0}
+    mock_orchestrator.state = {"score": {"home": 2, "away": 1}, "match_time": 300.0}
+    mock_orchestrator.en_state_emit = []
+    mock_orchestrator.en_gol = []
+    mock_orchestrator.en_pausa = []
+    mock_orchestrator.en_dt_sub = []
+    mock_orchestrator.en_dt_behavior = []
 
     statuses_seen = []
 
@@ -1370,7 +1389,7 @@ async def test_run_single_match_sets_in_progress_before_running():
     with (
         patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
         patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
-        patch("futbot_server.services.league.update_league_membership", new=AsyncMock()),
+        patch("futbot_server.services.league.run_match_task", new=AsyncMock()),
     ):
         mock_session_local.return_value.__aenter__.return_value = mock_db
 
