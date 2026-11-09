@@ -144,6 +144,7 @@ def run_dt_script(
         "get_match_time": context.get_match_time,
         "get_score": context.get_score,
         "get_ball_position": context.get_ball_position,
+        "get_attributes": context.get_attributes,
         # --- Funciones seguras ---
         "abs": abs,
         "min": min,

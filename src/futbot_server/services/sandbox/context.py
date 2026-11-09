@@ -98,6 +98,12 @@ class DTContext:
         if player and player["team"] == self.team:
             self.substitutions.append({"out_id": out_id, "in_id": in_id})
 
+    def get_attributes(self, p: str) -> dict[str, int]:
+        player = self.match_state["players"].get(p)
+        if player:
+            return cast(dict[str, int], player["pacss"])
+        return {}
+
     def change_behavior(self, bot_id: str, behavior_name: str) -> None:
         """Solicita el cambio de comportamiento usando su nombre."""
         player = self.match_state["players"].get(bot_id)
