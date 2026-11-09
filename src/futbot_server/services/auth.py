@@ -80,3 +80,23 @@ async def login_user(db: AsyncSession, data: UserLoginRequest) -> str:
         return token
 
     raise UnauthorizedError(message="Usuario o contraseña incorrectos")
+
+
+async def resend_verification_code(
+    db: AsyncSession, email: str, redis: Redis, background_tasks: BackgroundTasks
+) -> dict[str, str]:
+    # Buscar al usuario por email
+    user = await db.scalar(select(User).where(User.email == email))
+
+    if user is None:
+        raise NotFoundError(message="Usuario no encontrado")
+
+    if user.onboarding_status != OnboardingState.PENDING_VERIFICATION:
+        raise ConflictError(message="El usuario ya se encuentra verificado")
+
+    # Generar, guardar y enviar el nuevo código
+    code = generate_verification_code()
+    await save_register_code(redis, str(user.id), code)
+    background_tasks.add_task(send_verification_email, user.email, code)
+
+    return {"message": "Código de verificación enviado", "user_id": str(user.id)}

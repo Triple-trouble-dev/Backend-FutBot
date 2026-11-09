@@ -3,7 +3,12 @@ from fastapi import APIRouter, BackgroundTasks
 from futbot_server.core.database import DbSessionDep
 from futbot_server.core.security import RedisDep
 from futbot_server.schemas.auth import AuthResponse, UserLoginRequest, UserRegisterRequest
-from futbot_server.services.auth import confirm_registration, login_user, register_user
+from futbot_server.services.auth import (
+    confirm_registration,
+    login_user,
+    register_user,
+    resend_verification_code,
+)
 
 router = APIRouter(prefix="/auth", tags=["Autenticación"])
 
@@ -27,3 +32,10 @@ async def api_confirm_register(
 async def login(data: UserLoginRequest, db: DbSessionDep) -> AuthResponse:
     token = await login_user(db, data)
     return AuthResponse(token=token)
+
+
+@router.post("/resend-code", status_code=201)
+async def resend_verification(
+    email: str, db: DbSessionDep, redis: RedisDep, background_tasks: BackgroundTasks
+) -> dict[str, str]:
+    return await resend_verification_code(db, email, redis, background_tasks)
