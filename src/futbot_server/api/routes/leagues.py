@@ -5,6 +5,7 @@ from futbot_server.core.dependecies import get_current_user
 from futbot_server.models.user import User
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
+    HistoryMatchPaginatedResponse,
     JoinLeagueRequest,
     LeagueDetailResponse,
     LeagueItemResponse,
@@ -19,6 +20,7 @@ from futbot_server.services.league import (
     delete_not_started_league_endpoint,
     get_league_detail,
     get_league_fixtures_service,
+    get_league_matches_endpoint,
     get_lineup_by_league,
     get_ranking_by_league,
     join_league_service,
@@ -144,6 +146,22 @@ async def delete_not_started_league(
     id: str, db: DbSessionDep, current_user: User = Depends(get_current_user)
 ) -> None:
     await delete_not_started_league_endpoint(db=db, league_id=id, user=current_user)
+
+
+# ---------------------------------------
+# Endpoint: GET /leagues/{id}/matches
+# -----------------------------------------
+
+
+@router.get("/{id}/matches", status_code=200, response_model=HistoryMatchPaginatedResponse)
+async def get_league_matches(
+    id: str,
+    db: DbSessionDep,
+    page: int | None = None,
+    pageSize: int | None = None,
+    current_user: User = Depends(get_current_user),
+) -> HistoryMatchPaginatedResponse:
+    return await get_league_matches_endpoint(db=db, league_id=id, page=page, page_size=pageSize)
 
 
 # ----------------------------------------------

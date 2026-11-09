@@ -28,6 +28,10 @@ from futbot_server.services.players import list_players_club
 router = APIRouter(prefix="/clubs", tags=["Clubes"])
 
 
+# Deuda tecnica: hay logica en routes
+# Deuda tecnica: se usan codigo http en vez de los nuestros
+
+
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=ClubCreateResponse)
 # cuando el endpoint recibe multipart/form-data,
 # todos los campos que no sean el archivo tienen que declararse explícitamente como Form(...)

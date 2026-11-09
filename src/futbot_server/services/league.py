@@ -4,7 +4,7 @@ from itertools import groupby
 from typing import Any
 
 from fastapi.logger import logger
-from sqlalchemy import delete, desc, select
+from sqlalchemy import delete, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -29,6 +29,9 @@ from futbot_server.models.enums import LeagueStatus, LineupRole, MatchStatus, Ma
 from futbot_server.models.user import User
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
+    HistoryMatchItem,
+    HistoryMatchPaginatedResponse,
+    HistoryMatchResult,
     ItemRankingLeague,
     LeagueDetailResponse,
     LeagueItemResponse,
@@ -956,6 +959,102 @@ async def delete_not_started_league_endpoint(db: AsyncSession, league_id: str, u
         await db.execute(delete(Lineup).where(Lineup.id.in_(lineup_ids)))
 
     await db.commit()
+
+
+# -----------------------------------------
+# Endpoint: GET /leagues/{id}/matches
+# -----------------------------------------
+
+
+async def get_league_matches_endpoint(
+    db: AsyncSession,
+    league_id: str,
+    page: int | None,
+    page_size: int | None,
+) -> HistoryMatchPaginatedResponse:
+
+    # Validar paginacion
+    if page is not None and page < 1:
+        raise BadRequestError("page debe ser mayor o igual a 1")
+    if page_size is not None and page_size < 1:
+        raise BadRequestError("pageSize debe ser mayor o igual a 1")
+
+    # La liga existe
+    await check_league_existance(db, league_id)
+
+    # Primero pagino luego traigo los items, para no traer cosas de mas
+    total_matches_from_league = (
+        await db.execute(
+            select(func.count()).select_from(Match).where(Match.league_id == league_id)
+        )
+    ).scalar_one()
+
+    calc = calculate_pagination(page, page_size, total_matches_from_league)
+
+    # Traigo los partidos con sus relaciones, solo los pedidos en la paginacion
+    matches = (
+        (
+            await db.execute(
+                select(Match)
+                .options(selectinload(Match.home_club), selectinload(Match.away_club))
+                .where(Match.league_id == league_id)
+                .order_by(Match.round.desc(), Match.id.desc())
+                .offset(calc.offset)
+                .limit(calc.page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    # Armo los items:
+    items = []
+
+    for a_match in matches:
+        is_finished = a_match.status == MatchStatus.FINISHED
+
+        # los is not None son para mypy que se enoja
+        if is_finished and a_match.home_score is not None and a_match.away_score is not None:
+            result = HistoryMatchResult(
+                home_score=a_match.home_score,
+                away_score=a_match.away_score,
+            )
+        else:
+            result = None
+
+        # Se definio por pensales? <=> termino  y los penales son >0
+        by_penalties = (
+            is_finished
+            and a_match.home_penalty_score is not None  # Para mypy
+            and a_match.away_penalty_score is not None  # Para mypy
+            and (a_match.home_penalty_score > 0 or a_match.away_penalty_score > 0)
+        )
+
+        home_club = TeamDetailResponse(
+            club_id=a_match.home_club.id,
+            name=a_match.home_club.name,
+            avatar_url=a_match.home_club.avatar_url,
+        )
+
+        away_club = TeamDetailResponse(
+            club_id=a_match.away_club.id,
+            name=a_match.away_club.name,
+            avatar_url=a_match.away_club.avatar_url,
+        )
+
+        items.append(
+            HistoryMatchItem(
+                match_id=a_match.id,
+                round=a_match.round,
+                by_penalties=by_penalties,
+                home_club=home_club,
+                away_club=away_club,
+                status=a_match.status,
+                result=result,
+            )
+        )
+
+    return HistoryMatchPaginatedResponse(items=items, total_pages=calc.total_pages)
 
 
 async def get_league_fixtures_service(
