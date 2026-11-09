@@ -93,9 +93,13 @@ def make_match(
     match.home_club = MagicMock()
     match.home_club.name = "Home Club"
     match.home_club.avatar_url = "home.png"
+    match.home_club.primary_color = "#FFFFFF"
+    match.home_club.secondary_color = "#000000"
     match.away_club = MagicMock()
     match.away_club.name = "Away Club"
     match.away_club.avatar_url = "away.png"
+    match.away_club.primary_color = "#FF0000"
+    match.away_club.secondary_color = "#0000FF"
     return match
 
 
