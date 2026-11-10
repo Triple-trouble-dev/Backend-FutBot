@@ -20,57 +20,54 @@ class MatchOrchestrator:
         con_pausas: bool = True,
     ):
 
-        self.PATEADOR_SCRIPT = """
-        mi_id = get_own_id()
+        self.PATEADOR_SCRIPT = """mi_id = get_own_id()
 
-        if has_ball(mi_id):
-            bx, by = get_ball_position()
-            gx, gy = get_goal_position(False)
+if has_ball(mi_id):
+    bx, by = get_ball_position()
+    gx, gy = get_goal_position(False)
 
-            tiempo = get_match_time()
-            entropia = int((tiempo * 137) + (bx * 19) + (by * 7))
-            rand_val = entropia % 100
+    tiempo = get_match_time()
+    entropia = int((tiempo * 137) + (bx * 19) + (by * 7))
+    rand_val = entropia % 100
 
-            offset_y = (rand_val / 99.0) * 140.0 - 70.0
-            target_y = gy + offset_y
+    offset_y = (rand_val / 99.0) * 140.0 - 70.0
+    target_y = gy + offset_y
 
-            fuerza = 40 + (entropia % 61)
+    fuerza = 40 + (entropia % 61)
 
-            dx = gx - bx
-            dy = target_y - by
+    # El engine espera la coordenada destino absoluta (tx, ty)
+    shoot(gx, target_y, int(fuerza), False)
+"""
 
-            shoot(dx, dy, int(fuerza), False)
-        """
+        self.ARQUERO_SCRIPT = """mi_id = get_own_id()
+mx, my = position(mi_id)
+bx, by = get_ball_position()
 
-        self.ARQUERO_SCRIPT = """
-        mi_id = get_own_id()
-        mx, my = position(mi_id)
-        bx, by = get_ball_position()
+distancia_x = abs(bx - mx)
 
-        distancia_x = abs(bx - mx)
+if distancia_x < 125.0:
+    tiempo = get_match_time()
+    entropia = int((tiempo * 331) + (bx * 11) + (by * 3))
+    decision = entropia % 100
 
-        if distancia_x < 125.0:
-            tiempo = get_match_time()
-            entropia = int((tiempo * 331) + (bx * 11) + (by * 3))
-            decision = entropia % 100
+    dx = 0.0
+    dy = 0.0
 
-            dx = 0.0
-            dy = 0.0
+    if decision < 40:
+        dy = -100.0
+    elif decision < 80:
+        dy = 100.0
+    else:
+        dx = 30.0 if mx < bx else -30.0
+        dy = 0.0
 
-            if decision < 40:
-                dy = -100.0
-            elif decision < 80:
-                dy = 100.0
-            else:
-                dx = 30.0 if mx < bx else -30.0
-                dy = 0.0
+    prob_error = (entropia * 7) % 100
+    if prob_error < 15:
+        dy = dy * -1.5
 
-            prob_error = (entropia * 7) % 100
-            if prob_error < 15:
-                dy = dy * -1.5
-
-            move(dx, dy)
-        """
+    # Sumamos las coordenadas iniciales para obtener la posición absoluta
+    move(mx + dx, my + dy)
+"""
 
         self.state = match_state
         self.bot_scripts = bot_scripts
