@@ -652,7 +652,7 @@ async def start_league_service(db: AsyncSession, league_id: str) -> None:
 
     league_task_key = f"league:{league_id}"
     active_league_tasks[league_task_key] = asyncio.create_task(
-        run_league_rounds(league_id, league.match_duration)
+        run_league_rounds(league_id, league.match_duration, league.decided_by_penalties)
     )
 
 

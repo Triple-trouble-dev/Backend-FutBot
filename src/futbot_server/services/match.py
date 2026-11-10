@@ -112,6 +112,10 @@ async def run_match_task(
         final_match.away_score = orchestrator.state["score"]["away"]
         final_match.match_time = orchestrator.state["match_time"]
 
+        if orchestrator.penales:
+            final_match.home_penalty_score = orchestrator.state["penalties_score"]["home"]
+            final_match.away_penalty_score = orchestrator.state["penalties_score"]["away"]
+
         # Actualizo LeagueMembership
         await update_league_membership(db, final_match)
 

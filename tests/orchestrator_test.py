@@ -136,7 +136,7 @@ def test_preparacion_tiro_penal_roles_y_posiciones(base_match_state):
 
     # El pateador de home (p3) contra el arquero away (p2)
     assert base_match_state["players"]["p3"]["position"] == [
-        CANCHA_LARGO - 180.0,
+        CANCHA_LARGO - 160.0,
         CANCHA_ANCHO / 2.0,
     ]
     assert base_match_state["players"]["p2"]["position"] == [

@@ -344,7 +344,7 @@ class MatchOrchestrator:
 
             # Patea Home hacia el arco Away (derecha)
             arquero["position"] = [CANCHA_LARGO - 20.0, CANCHA_ANCHO / 2.0]
-            pateador["position"] = [CANCHA_LARGO - 180.0, CANCHA_ANCHO / 2.0]
+            pateador["position"] = [CANCHA_LARGO - 160.0, CANCHA_ANCHO / 2.0]
             self.state["ball"]["position"] = [CANCHA_LARGO - 150.0, CANCHA_ANCHO / 2.0]
         else:
             arquero_id = self.arquero_home
@@ -355,7 +355,7 @@ class MatchOrchestrator:
 
             # Patea Away hacia el arco Home (izquierda)
             arquero["position"] = [20.0, CANCHA_ANCHO / 2.0]
-            pateador["position"] = [180.0, CANCHA_ANCHO / 2.0]
+            pateador["position"] = [160.0, CANCHA_ANCHO / 2.0]
             self.state["ball"]["position"] = [150.0, CANCHA_ANCHO / 2.0]
 
         # Inyectar los comportamientos custom para el arquero y pateador de este turno
