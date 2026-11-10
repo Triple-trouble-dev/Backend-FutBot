@@ -30,7 +30,7 @@ if has_ball(mi_id):
     entropia = int((tiempo * 137) + (bx * 19) + (by * 7))
     rand_val = entropia % 100
 
-    offset_y = (rand_val / 99.0) * 140.0 - 70.0
+    offset_y = (rand_val / 99.0) * 400.0 - 200.0
     target_y = gy + offset_y
 
     fuerza = 40 + (entropia % 61)
