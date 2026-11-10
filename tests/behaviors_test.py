@@ -808,8 +808,12 @@ def client(mock_db):
 
 
 def test_simulate_behavior_success(client: TestClient):
-    # La ruta es doble por el prefix del router y el path del endpoint
-    response = client.post("/behaviors/b_valido/simulate")
+    # El endpoint dispara asyncio.create_task(run_demo_task(...)) en segundo plano;
+    # sin patchearlo, el TestClient (sincrónico) termina el test antes de que el
+    # event loop llegue a correrla
+    # patch reemplaza por un magick mock
+    with patch("futbot_server.services.behaviors.asyncio.create_task"):
+        response = client.post("/behaviors/b_valido/simulate")
 
     assert response.status_code == 200
     data = response.json()
@@ -1162,7 +1166,7 @@ async def test_get_dt_behavior_creates_default_and_returns_200() -> None:
     club = _mock_club("c-1", "u-1")
 
     mock_db = AsyncMock()
-
+    mock_db.add = MagicMock()
     # Secuencia de executes:
     # 1. get_dt_behavior_service busca el club -> lo encuentra
     # 2. get_dt_behavior_service busca el DTBehavior -> NO lo encuentra (None)

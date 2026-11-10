@@ -1387,6 +1387,7 @@ async def test_resolve_friendly_accepted(mock_create_match):
     mock_db = AsyncMock()
     # db.get se llama 2 veces: 1 para la invitación, 1 para home_lineup
     mock_db.get.side_effect = [invite, home_lineup]
+    mock_db.add = MagicMock()
 
     # Mocks para las 4 llamadas a db.execute
     # Llamada 1: Club del visitante (current_user)

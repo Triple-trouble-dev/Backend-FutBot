@@ -1324,6 +1324,11 @@ async def test_run_single_match_delegates_to_run_match_task():
     mock_result.scalars.return_value.all.return_value = []
     mock_db.execute.return_value = mock_result
 
+    # por default, todo lo que cuelga de un AsyncMock es
+    # AsyncMock también, en cascada infinita
+    # -> hay que decir explícitamente “esto es una lista de verdad”
+    # para los atributos puntuales que el código va a usar
+    # con semántica no de mock.
     mock_orchestrator = AsyncMock()
     mock_orchestrator.state = {"score": {"home": 0, "away": 0}, "match_time": 0.0}
 
@@ -1373,7 +1378,12 @@ async def test_run_single_match_sets_in_progress_before_running():
     mock_db.execute.return_value = mock_result
 
     mock_orchestrator = AsyncMock()
-    mock_orchestrator.state = {"score": {"home": 0, "away": 0}, "match_time": 0.0}
+    mock_orchestrator.state = {"score": {"home": 2, "away": 1}, "match_time": 300.0}
+    mock_orchestrator.en_state_emit = []
+    mock_orchestrator.en_gol = []
+    mock_orchestrator.en_pausa = []
+    mock_orchestrator.en_dt_sub = []
+    mock_orchestrator.en_dt_behavior = []
 
     statuses_seen = []
 
