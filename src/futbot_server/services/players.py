@@ -1,5 +1,6 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from futbot_server.core.dependecies import calculate_pagination
 from futbot_server.core.exceptions import ForbiddenError, NotFoundError
@@ -53,6 +54,21 @@ async def get_players_by_id(db: AsyncSession, player_id: str, current_user: User
     club = await db.get(Club, player.club_id)
     if not club or club.owner_id != current_user.id:
         raise ForbiddenError(message="No tienes permiso para ver este jugador")
+
+    return player
+
+
+async def get_players_by_id_internal(db: AsyncSession, player_id: str) -> Player:
+    """
+    Uso interno (motor del partido). No requiere validación de usuario
+    y carga el behavior automáticamente.
+    """
+    stmt = select(Player).options(selectinload(Player.behavior)).where(Player.id == player_id)
+    result = await db.execute(stmt)
+    player = result.scalar_one_or_none()
+
+    if player is None:
+        raise NotFoundError(message="No existe el jugador suplente")
 
     return player
 

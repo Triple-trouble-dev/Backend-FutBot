@@ -147,6 +147,50 @@ async def create_match_service(db: AsyncSession, payload: MatchCreatePayload) ->
 
     dt_codes = await get_match_dt_behaviors(db, payload.home_club_id, payload.away_club_id)
 
+    home_lineup = await db.get(
+        Lineup,
+        payload.home_lineup_id,
+        options=[
+            selectinload(Lineup.lineup_players)
+            .selectinload(LineupPlayer.player)
+            .selectinload(Player.behavior)
+        ],
+        populate_existing=True,
+    )
+
+    away_lineup = await db.get(
+        Lineup,
+        payload.away_lineup_id,
+        options=[
+            selectinload(Lineup.lineup_players)
+            .selectinload(LineupPlayer.player)
+            .selectinload(Player.behavior)
+        ],
+        populate_existing=True,
+    )
+
+    substitutes: dict[str, dict[str, Any]] = {}
+
+    for lineup, team in [(home_lineup, "home"), (away_lineup, "away")]:
+        if lineup:
+            for lp in lineup.lineup_players:
+                if lp.role == LineupRole.SUBSTITUTE:
+                    pid = str(lp.player_id)
+                    substitutes[pid] = {
+                        "team": team,
+                        "cooldown": 0,
+                        "pacss": {
+                            "power": lp.player.power,
+                            "agility": lp.player.agility,
+                            "control": lp.player.control,
+                            "speed": lp.player.speed,
+                            "strength": lp.player.strength,
+                        },
+                        "behaviour_id": lp.player.behavior.id if lp.player.behavior else None,
+                        "script": lp.player.behavior.code if lp.player.behavior else "move(0, 0)",
+                    }
+    # -------------------------------------------------------------------
+
     match_id_str = str(new_match.id)
 
     state: dict[str, Any] = {
@@ -155,6 +199,11 @@ async def create_match_service(db: AsyncSession, payload: MatchCreatePayload) ->
         "ball": {"position": [500.0, 300.0], "velocity": [0.0, 0.0]},
         "goals": {"home": [0.0, 300.0], "away": [1000.0, 300.0]},
         "players": payload.players,
+        "substitutes": substitutes,
+        "club_ids": {
+            "home": str(payload.home_club_id),
+            "away": str(payload.away_club_id),
+        },
     }
 
     orchestrator = MatchOrchestrator(
@@ -241,7 +290,9 @@ async def match_stream_service(
                         )
                         continue
 
-                controller.handle_change_behavior(bot_id, data["new_script"], new_script_id)
+                controller.handle_change_behavior(
+                    bot_id=bot_id, new_script=data.get("new_script"), script_id=new_script_id
+                )
 
             elif action == "substitute_player" and watcher is not WatcherStatus.EXTERNAL:
                 out_id = data.get("out_id")

@@ -118,7 +118,7 @@ class MatchOrchestrator:
         self.en_pausa: list[Callable[[str, bool], None]] = []
 
         # Callbacks para el DT
-        self.en_dt_sub: list[Callable[[str, str, str, dict[str, Any]], None]] = []
+        self.en_dt_sub: list[Callable[[str, str, str], None]] = []
         self.en_dt_behavior: list[Callable[[str, str], None]] = []
 
         # Variables para Penales
@@ -166,6 +166,7 @@ class MatchOrchestrator:
                     # Finalizó el tiempo regular
                     if self.penales and self.state["score"]["home"] == self.state["score"]["away"]:
                         self.fase = "PREVIA_PENALES"
+                        self.dts_active = {"home": False, "away": False}
                         self._activar_pausa("INICIO_PENALES")
                     else:
                         self.terminado = True
@@ -377,11 +378,11 @@ class MatchOrchestrator:
 
             for sub in dt_actions.get("substitutions", []):
                 for sub_cb in self.en_dt_sub:
-                    sub_cb(team, sub["out_id"], sub["in_id"], sub["in_data"])
+                    sub_cb(team, sub["out_id"], sub["in_id"])
 
             for beh in dt_actions.get("behavior_changes", []):
                 for beh_cb in self.en_dt_behavior:
-                    beh_cb(beh["bot_id"], beh["new_script"])
+                    beh_cb(beh["bot_id"], beh["behavior_name"])
 
     def set_dt_script(self, team: str, script: str | None) -> None:
         """Habilita (actualiza el código) o deshabilita (elimina) el DT de un equipo."""

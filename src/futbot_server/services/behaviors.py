@@ -512,3 +512,12 @@ async def update_dt_behavior_service(
     except IntegrityError:
         await db.rollback()
         raise ConflictError("No se pudo persistir el nuevo comportamiento") from None
+
+
+async def get_behavior_by_name_internal(
+    db: AsyncSession, club_id: str, name: str
+) -> Behavior | None:
+    """Busca un comportamiento por su nombre dentro de un club específico."""
+    stmt = select(Behavior).where(and_(Behavior.club_id == club_id, Behavior.name == name))
+    result = await db.execute(stmt)
+    return result.scalar_one_or_none()

@@ -759,16 +759,12 @@ def generate_fixture(club_ids: list[str]) -> list[list[tuple[str, str]]]:
 
 # ------------------------------------------
 def build_match_state(match: Match) -> tuple[dict[str, object], dict[str, str]]:
-
     players: dict[str, dict[str, object]] = {}
+    substitutes: dict[str, dict[str, object]] = {}
     bot_scripts: dict[str, str] = {}
 
-    home_starters = [
-        lineupPlayer
-        for lineupPlayer in match.home_lineup.lineup_players
-        if lineupPlayer.role == LineupRole.STARTER
-    ]
-
+    # --- TITULARES HOME ---
+    home_starters = [lp for lp in match.home_lineup.lineup_players if lp.role == LineupRole.STARTER]
     for lineupPlayer in home_starters:
         pid = str(lineupPlayer.player_id)
         players[pid] = {
@@ -783,18 +779,33 @@ def build_match_state(match: Match) -> tuple[dict[str, object], dict[str, str]]:
                 "strength": lineupPlayer.player.strength,
             },
         }
-
-        # Nota: no deberia pasar NUNCA que un jugador no tenga comportamiento asignado,
-        # pero por las dudas...
         if lineupPlayer.player.behavior is not None:
             bot_scripts[pid] = lineupPlayer.player.behavior.code
 
-    away_starters = [
-        lineupPlayer
-        for lineupPlayer in match.away_lineup.lineup_players
-        if lineupPlayer.role == LineupRole.STARTER
-    ]
+    # --- SUPLENTES HOME ---
+    home_subs = [lp for lp in match.home_lineup.lineup_players if lp.role == LineupRole.SUBSTITUTE]
+    for lineupPlayer in home_subs:
+        pid = str(lineupPlayer.player_id)
+        substitutes[pid] = {
+            "team": "home",
+            "cooldown": 0,
+            "pacss": {
+                "power": lineupPlayer.player.power,
+                "agility": lineupPlayer.player.agility,
+                "control": lineupPlayer.player.control,
+                "speed": lineupPlayer.player.speed,
+                "strength": lineupPlayer.player.strength,
+            },
+            "behaviour_id": lineupPlayer.player.behavior.id
+            if lineupPlayer.player.behavior
+            else None,
+            "script": lineupPlayer.player.behavior.code
+            if lineupPlayer.player.behavior
+            else "move(0, 0)",
+        }
 
+    # --- TITULARES AWAY ---
+    away_starters = [lp for lp in match.away_lineup.lineup_players if lp.role == LineupRole.STARTER]
     for lineupPlayer in away_starters:
         pid = str(lineupPlayer.player_id)
         players[pid] = {
@@ -812,19 +823,44 @@ def build_match_state(match: Match) -> tuple[dict[str, object], dict[str, str]]:
         if lineupPlayer.player.behavior is not None:
             bot_scripts[pid] = lineupPlayer.player.behavior.code
 
+    # --- SUPLENTES AWAY ---
+    away_subs = [lp for lp in match.away_lineup.lineup_players if lp.role == LineupRole.SUBSTITUTE]
+    for lineupPlayer in away_subs:
+        pid = str(lineupPlayer.player_id)
+        substitutes[pid] = {
+            "team": "away",
+            "cooldown": 0,
+            "pacss": {
+                "power": lineupPlayer.player.power,
+                "agility": lineupPlayer.player.agility,
+                "control": lineupPlayer.player.control,
+                "speed": lineupPlayer.player.speed,
+                "strength": lineupPlayer.player.strength,
+            },
+            "behaviour_id": lineupPlayer.player.behavior.id
+            if lineupPlayer.player.behavior
+            else None,
+            "script": lineupPlayer.player.behavior.code
+            if lineupPlayer.player.behavior
+            else "move(0, 0)",
+        }
+
     state = {
         "match_time": 0.0,
         "score": {"home": 0, "away": 0},
         "ball": {"position": [500.0, 300.0], "velocity": [0.0, 0.0]},
         "goals": {"home": [0.0, 300.0], "away": [1000.0, 300.0]},
         "players": players,
+        "substitutes": substitutes,  # <- NUEVA INYECCIÓN AL STATE
     }
 
     return state, bot_scripts
 
 
 # ------------------------------------------
-async def run_single_match(match_id: str, match_duration: int) -> None:
+async def run_single_match(
+    match_id: str, match_duration: int, decided_by_penalties: bool = False
+) -> None:
     # abrimos una nueva sesion para que pueda correr aunque el request original haya terminado
     # usar la db: AsyncSession pasada por parametro no funciona porque
     # la sesion se cierra al terminar el request
@@ -855,7 +891,12 @@ async def run_single_match(match_id: str, match_duration: int) -> None:
         dt_codes = await get_match_dt_behaviors(db, match.home_club_id, match.away_club_id)
 
         orchestrator = MatchOrchestrator(
-            state, bot_scripts, tps=30, duracion=match_duration, dt_scripts=dt_codes
+            state,
+            bot_scripts,
+            tps=30,
+            duracion=match_duration,
+            dt_scripts=dt_codes,
+            penales=decided_by_penalties,
         )
         controller = MatchController(orchestrator)
 
@@ -896,7 +937,9 @@ async def load_round_match_ids(db: AsyncSession, league_id: str, round_number: i
 
 
 # ------------------------------------------
-async def run_league_rounds(league_id: str, match_duration: int) -> None:
+async def run_league_rounds(
+    league_id: str, match_duration: int, decided_by_penalties: bool = False
+) -> None:
     async with AsyncSessionLocal() as db:
         round_numbers = await get_ordered_round_numbers(db, league_id)
 
@@ -908,7 +951,7 @@ async def run_league_rounds(league_id: str, match_duration: int) -> None:
             for m_id in match_ids:
                 # hasta que no se hace await, no se ejecuta la func.
                 # Se crea toda la estructura lista para ser ejecutada. Esto es especial de async
-                tasks.append(run_single_match(m_id, match_duration))
+                tasks.append(run_single_match(m_id, match_duration, decided_by_penalties))
 
             # gather recibe todas esas corrutinas y las ejecuta simultaneamente.
             # Si hay una excepcion en un elemento NO IMPIDE LA EJECUCION DEL RESTO

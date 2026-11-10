@@ -1312,7 +1312,7 @@ async def test_load_round_match_ids_returns_list():
 
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_run_single_match_marks_finished_with_final_score():
+async def test_run_single_match_delegates_to_run_match_task():
     mock_match = MagicMock()
     mock_match.home_lineup.lineup_players = []
     mock_match.away_lineup.lineup_players = []
@@ -1325,25 +1325,40 @@ async def test_run_single_match_marks_finished_with_final_score():
     mock_db.execute.return_value = mock_result
 
     mock_orchestrator = AsyncMock()
-    mock_orchestrator.state = {"score": {"home": 2, "away": 1}, "match_time": 300.0}
+    mock_orchestrator.state = {"score": {"home": 0, "away": 0}, "match_time": 0.0}
+
+    # Clase real para garantizar soporte asíncrono
+    class FakeSession:
+        async def __aenter__(self):
+            return mock_db
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            pass
 
     with (
-        patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
+        patch("futbot_server.services.league.AsyncSessionLocal", return_value=FakeSession()),
         patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
-        patch("futbot_server.services.league.update_league_membership", new=AsyncMock()),
+        patch("futbot_server.services.league.MatchController") as mock_controller_cls,
+        patch(
+            "futbot_server.services.league.get_match_dt_behaviors",
+            new_callable=AsyncMock,
+            return_value={},
+        ),
+        patch(
+            "futbot_server.services.league.run_match_task", new_callable=AsyncMock
+        ) as mock_run_task,
     ):
-        # __aenter__ es lo que devuelve "async with algo() as db": no es algo() en sí,
-        # es el resultado de llamar a algo().__aenter__().
-        mock_session_local.return_value.__aenter__.return_value = mock_db
-
         await run_single_match("match-1", match_duration=300)
 
-    assert mock_match.status == MatchStatus.FINISHED
-    assert mock_match.home_score == 2
-    assert mock_match.away_score == 1
+    # Validamos lo que SI hace run_single_match: pasarlo a IN_PROGRESS
+    assert mock_match.status == MatchStatus.IN_PROGRESS
+
+    # Validamos que delegó la finalización a la nueva tarea de fondo
+    mock_run_task.assert_awaited_once_with(
+        "match-1", mock_db, mock_orchestrator, mock_controller_cls.return_value
+    )
 
 
-# ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_run_single_match_sets_in_progress_before_running():
     mock_match = MagicMock()
@@ -1365,15 +1380,26 @@ async def test_run_single_match_sets_in_progress_before_running():
     async def fake_run():
         statuses_seen.append(mock_match.status)
 
-    mock_orchestrator.run = fake_run
+    mock_orchestrator.run.side_effect = fake_run
+
+    class FakeSession:
+        async def __aenter__(self):
+            return mock_db
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            pass
 
     with (
-        patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
+        patch("futbot_server.services.league.AsyncSessionLocal", return_value=FakeSession()),
         patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
-        patch("futbot_server.services.league.update_league_membership", new=AsyncMock()),
+        patch("futbot_server.services.league.MatchController"),
+        patch(
+            "futbot_server.services.league.get_match_dt_behaviors",
+            new_callable=AsyncMock,
+            return_value={},
+        ),
+        patch("futbot_server.services.league.run_match_task", new_callable=AsyncMock),
     ):
-        mock_session_local.return_value.__aenter__.return_value = mock_db
-
         await run_single_match("match-1", match_duration=300)
 
     assert statuses_seen == [MatchStatus.IN_PROGRESS]
