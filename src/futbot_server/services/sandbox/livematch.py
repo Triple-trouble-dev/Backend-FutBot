@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import time
 from collections.abc import Coroutine
 from typing import Any
@@ -9,6 +10,8 @@ from fastapi.websockets import WebSocketState
 
 # Cosas que se pueden ver: limite de cambios, actualmente en 3
 from futbot_server.services.sandbox.orchestrator import MatchOrchestrator
+
+logger = logging.getLogger(__name__)
 
 
 class ConnectionManager:
@@ -41,6 +44,8 @@ class MatchController:
         # Tipamos explícitamente para que acepte diccionarios o None
         self.subs_queue: dict[str, dict[str, Any] | None] = {"home": None, "away": None}
         self.subs_count: dict[str, int] = {"home": 0, "away": 0}
+        self._dt_behavior_tasks: dict[str, asyncio.Task[None]] = {}
+        self._dt_behavior_names: dict[str, str] = {}
 
         self.orchestrator.en_state_emit.append(self.on_tick_update)
         self.orchestrator.en_gol.append(self.on_goal)
@@ -98,6 +103,7 @@ class MatchController:
             "pending_substitutions": pending_subs,
             "is_paused": self.orchestrator.pausado,
             "match_status": "finished" if self.orchestrator.terminado else "ongoing",
+            "dts_active": self.orchestrator.dts_active,
         }
 
         # Inyecta campos exclusivos si el partido está pausado
@@ -126,19 +132,46 @@ class MatchController:
 
     def _process_substitutions(self) -> list[dict[str, Any]]:
         news_lineups: list[dict[str, Any]] = []
+        is_pre_penales = self.orchestrator.fase == "PREVIA_PENALES"
 
         for team in ["home", "away"]:
             sub = self.subs_queue[team]
-            if sub and self.subs_count[team] < 3:
+            if sub and (self.subs_count[team] < 3 or is_pre_penales):
                 out_id = str(sub["out_id"])
                 in_id = str(sub["in_id"])
-                in_data = dict(sub["data"])
+                in_data = sub.get("in_data")
 
                 state = self.orchestrator.state
 
                 if out_id in state["players"]:
                     pos = state["players"][out_id]["position"]
 
+                    # EVALUAR ORIGEN
+                    if in_data:
+                        # 1. FLUJO USUARIO (Data enviada por WS)
+                        pacss_entrante = in_data.get("pacss", {})
+                        script_entrante = in_data.get("script", "move(0, 0)")
+                        behaviour_id_entrante = in_data.get("script_id")
+                    else:
+                        # 2. FLUJO DT (Buscar en memoria)
+                        suplente_data = state.get("substitutes", {}).get(in_id)
+                        if suplente_data:
+                            pacss_entrante = suplente_data.get("pacss", {})
+                            script_entrante = suplente_data.get("script", "move(0, 0)")
+                            behaviour_id_entrante = suplente_data.get("behaviour_id")
+                        else:
+                            # Fallback de seguridad extrema
+                            pacss_entrante = {
+                                "power": 20,
+                                "agility": 20,
+                                "control": 20,
+                                "speed": 20,
+                                "strength": 20,
+                            }
+                            script_entrante = "move(0, 0)"
+                            behaviour_id_entrante = None
+
+                    # APLICAR CAMBIOS
                     del state["players"][out_id]
                     if out_id in self.orchestrator.pos_iniciales:
                         del self.orchestrator.pos_iniciales[out_id]
@@ -149,13 +182,21 @@ class MatchController:
                         "team": team,
                         "position": pos,
                         "cooldown": 0,
-                        "pacss": in_data["pacss"],
-                        "behaviour_id": in_data.get("behaviour_id"),
+                        "pacss": pacss_entrante,
+                        "behaviour_id": behaviour_id_entrante,
                     }
-                    self.orchestrator.pos_iniciales[in_id] = list(pos)
-                    self.orchestrator.bot_scripts[in_id] = in_data["script"]
 
-                    self.subs_count[team] += 1
+                    self.orchestrator.pos_iniciales[in_id] = list(pos)
+                    self.orchestrator.bot_scripts[in_id] = script_entrante
+
+                    # Eliminar de la lista de suplentes para que no pueda volver a entrar
+                    if in_id in state.get("substitutes", {}):
+                        del state["substitutes"][in_id]
+
+                    if not is_pre_penales:
+                        self.subs_count[team] += 1
+
+                    subs_remain = "ilimitados" if is_pre_penales else 3 - self.subs_count[team]
 
                     news_lineups.append(
                         {
@@ -163,7 +204,7 @@ class MatchController:
                             "out_id": out_id,
                             "in_id": in_id,
                             "position": list(pos),
-                            "subs_remaining": 3 - self.subs_count[team],
+                            "subs_remaining": subs_remain,
                         }
                     )
 
@@ -171,19 +212,91 @@ class MatchController:
         return news_lineups
 
     def handle_change_behavior(
-        self, bot_id: str, new_script: str, behaviour_id: str | None = None
+        self,
+        bot_id: str,
+        behavior_name: str | None = None,
+        new_script: str | None = None,
+        script_id: int | None = None,
     ) -> None:
-        if bot_id in self.orchestrator.bot_scripts:
-            self.orchestrator.bot_scripts[bot_id] = new_script
+        # 1. FLUJO USUARIO: Llega la data cruda por WebSocket
+        if new_script is not None:
+            if bot_id in self.orchestrator.bot_scripts:
+                self.orchestrator.bot_scripts[bot_id] = new_script
+                if script_id is not None:
+                    self.orchestrator.state["players"][bot_id]["behaviour_id"] = script_id
+            return
 
-            if behaviour_id and bot_id in self.orchestrator.state["players"]:
-                self.orchestrator.state["players"][bot_id]["behaviour_id"] = behaviour_id
+        # 2. FLUJO DT: Solo llega el nombre, buscamos en DB
+        if not behavior_name:
+            return
+
+        from futbot_server.models.behavior import Behavior
+
+        player = self.orchestrator.state.get("players", {}).get(bot_id)
+        if not player:
+            return
+
+        team = player["team"]
+        club_id = self.orchestrator.state.get("club_ids", {}).get(team)
+        if not club_id:
+            logger.error("No se encontró el club del equipo %s para el DT", team)
+            return
+
+        if self._dt_behavior_names.get(bot_id) == behavior_name:
+            return
+
+        pending_task = self._dt_behavior_tasks.get(bot_id)
+        if pending_task and not pending_task.done():
+            return
+
+        async def apply_behavior() -> None:
+            from futbot_server.core.database import AsyncSessionLocal
+            from futbot_server.services.behaviors import get_behavior_by_name_internal
+
+            async with AsyncSessionLocal() as db:
+                behavior_db: Behavior | None = await get_behavior_by_name_internal(
+                    db, club_id, behavior_name
+                )
+
+            if not behavior_db:
+                logger.warning(
+                    "No se encontró el comportamiento %r para el club %s",
+                    behavior_name,
+                    club_id,
+                )
+                return
+
+            if bot_id in self.orchestrator.bot_scripts:
+                self.orchestrator.bot_scripts[bot_id] = behavior_db.code
+                self.orchestrator.state["players"][bot_id]["behaviour_id"] = behavior_db.id
+                self._dt_behavior_names[bot_id] = behavior_name
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(apply_behavior())
+        else:
+            task = loop.create_task(apply_behavior())
+            self._dt_behavior_tasks[bot_id] = task
+
+            def log_task_error(done_task: asyncio.Task[None]) -> None:
+                self._dt_behavior_tasks.pop(bot_id, None)
+                if not done_task.cancelled() and done_task.exception():
+                    logger.error(
+                        "Error aplicando comportamiento DT %r al jugador %s",
+                        behavior_name,
+                        bot_id,
+                        exc_info=done_task.exception(),
+                    )
+
+            task.add_done_callback(log_task_error)
 
     def handle_substitute_player(
-        self, team: str, out_id: str, in_id: str, in_data: dict[str, Any]
+        self, team: str, out_id: str, in_id: str, in_data: dict[str, Any] | None = None
     ) -> None:
-        if self.subs_count[team] < 3 and self.subs_queue[team] is None:
-            self.subs_queue[team] = {"out_id": out_id, "in_id": in_id, "data": in_data}
+        is_pre_penales = self.orchestrator.fase == "PREVIA_PENALES"
+        if (self.subs_count[team] < 3 or is_pre_penales) and self.subs_queue[team] is None:
+            self.subs_queue[team] = {"out_id": out_id, "in_id": in_id, "in_data": in_data}
 
     def handle_resume(self) -> None:
         self._fire_event(self.ws_manager.broadcast({"event": "match_resume"}))
