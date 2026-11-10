@@ -78,3 +78,66 @@ class BotContext:
 
     def get_score(self) -> dict[str, int]:
         return cast(dict[str, int], self.match_state["score"])
+
+
+class DTContext:
+    def __init__(self, team: str, match_state: dict[str, Any]):
+        self.team = team  # "home" o "away"
+        self.match_state = match_state
+
+        # Colas para las acciones específicas del DT
+        self.substitutions: list[dict[str, Any]] = []
+        self.behavior_changes: list[dict[str, Any]] = []
+
+    # Primitivas de Acción del DT
+    def substitute_player(self, out_id: str, in_id: str) -> None:
+        """Solicita un cambio de jugador. Se encolará para el próximo parate."""
+        player_out = self.match_state["players"].get(out_id)
+        player_in = self.match_state.get("substitutes", {}).get(in_id)
+
+        # Validamos que el jugador a sacar esté en cancha,
+        # el entrante sea suplente, y ambos pertenezcan al equipo
+        if (
+            player_out
+            and player_out["team"] == self.team
+            and player_in
+            and player_in["team"] == self.team
+        ):
+            self.substitutions.append({"out_id": out_id, "in_id": in_id})
+
+    def get_attributes(self, p: str) -> dict[str, int]:
+        player = self.match_state["players"].get(p)
+        if player:
+            return cast(dict[str, int], player["pacss"])
+        return {}
+
+    def change_behavior(self, bot_id: str, behavior_name: str) -> None:
+        """Solicita el cambio de comportamiento usando su nombre."""
+        player = self.match_state["players"].get(bot_id)
+        if player and player["team"] == self.team:
+            self.behavior_changes.append({"bot_id": bot_id, "behavior_name": behavior_name})
+
+    # Primitivas de Lectura (Getters) - Comparte muchas con BotContext
+    def get_team(self) -> str:
+        return self.team
+
+    def get_players_ids(self, own_team_only: bool = False) -> list[str]:
+        if not own_team_only:
+            return cast(list[str], list(self.match_state["players"].keys()))
+        return [pid for pid, p in self.match_state["players"].items() if p["team"] == self.team]
+
+    def get_match_time(self) -> float:
+        return float(self.match_state["match_time"])
+
+    def get_score(self) -> dict[str, int]:
+        return cast(dict[str, int], self.match_state["score"])
+
+    def get_ball_position(self) -> list[float]:
+        return cast(list[float], self.match_state["ball"]["position"])
+
+    def get_substitutes_ids(self) -> list[str]:
+        return [
+            pid
+            for pid, p in self.match_state.get("substitutes", {}).items()
+            if p["team"] == self.team
+        ]

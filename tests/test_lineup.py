@@ -14,7 +14,7 @@ from futbot_server.core.exceptions import (
 from futbot_server.models import User
 from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.player import Player
-from futbot_server.schemas.lineup import LineupResponse, LineupUpdate, StarterPlayerSchema
+from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
 from futbot_server.services.lineup import update_club_lineup_service
 
 
@@ -48,10 +48,10 @@ class TestSchemasLineup:
         }
         del payload[missing_field]
         with pytest.raises(PydanticValidationError):
-            LineupUpdate.model_validate(payload)
+            LineupSchema.model_validate(payload)
 
     def test_lineup_response_serialization(self) -> None:
-        resp = LineupResponse(
+        resp = LineupSchema(
             formation="1-1-1",
             starters=[StarterPlayerSchema(id="p1", order=1)],
             substitutes=["p2"],
@@ -70,7 +70,7 @@ class TestServicesLineup:
         self, db_session: AsyncSession, test_user: User, starters_count: int, subs_count: int
     ) -> None:
         """Debe haber exactamente 3 titulares y 3 suplentes (422 ValidationError)."""
-        data = LineupUpdate(
+        data = LineupSchema(
             formation="1-1-1",
             starters=[
                 StarterPlayerSchema(id=f"p{i}", order=(i % 3) + 1) for i in range(starters_count)
@@ -88,7 +88,7 @@ class TestServicesLineup:
         self, db_session: AsyncSession, test_user: User, orders: list[int]
     ) -> None:
         """Los órdenes de los titulares no pueden repetirse y deben ser {1, 2, 3}."""
-        data = LineupUpdate(
+        data = LineupSchema(
             formation="1-1-1",
             starters=[
                 StarterPlayerSchema(id=f"p{i}", order=ord_val) for i, ord_val in enumerate(orders)
@@ -105,7 +105,7 @@ class TestServicesLineup:
         self, db_session: AsyncSession, test_club: Club, test_user: User, test_players: list[Player]
     ) -> None:
         """Un jugador no puede repetirse entre titulares y suplentes (409 Conflict)."""
-        data = LineupUpdate(
+        data = LineupSchema(
             formation="1-1-1",
             starters=[StarterPlayerSchema(id=test_players[0].id, order=1)]
             + [StarterPlayerSchema(id=test_players[i].id, order=i + 1) for i in (1, 2)],
@@ -125,7 +125,7 @@ class TestServicesLineup:
         test_players: list[Player],
     ) -> None:
         """Modificar la alineación de un club ajeno lanza ForbiddenError (403)."""
-        data = LineupUpdate.model_validate(_make_payload(test_players))
+        data = LineupSchema.model_validate(_make_payload(test_players))
         with pytest.raises(ForbiddenError):
             await update_club_lineup_service(
                 club_id=test_club.id, data=data, db=db_session, user=other_user

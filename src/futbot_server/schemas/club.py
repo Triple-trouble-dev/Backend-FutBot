@@ -1,5 +1,8 @@
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from futbot_server.models.enums import LeagueStatus, MatchStatus, MatchType
+from futbot_server.schemas.match import AwayHelper, HomeHelper
+
 HEX_COLOR_PATTERN = r"^#[0-9a-fA-F]{6}$"  # Que hacepto como color
 
 
@@ -21,6 +24,36 @@ class ClubCreateResponse(BaseModel):
     avatar_url: str
     primary_color: str
     secondary_color: str
+
+
+# ---------------------------
+# Obtener detalle club ------
+# ---------------------------
+class ItemLeague(BaseModel):
+    id: str
+    name: str
+    status: LeagueStatus
+
+
+class ItemMatch(BaseModel):
+    id: str
+    status: MatchStatus
+    home: HomeHelper
+    away: AwayHelper
+
+
+class GetClubResponse(ClubCreateResponse):
+    matches_played: int
+    wins: int
+    draws: int
+    losses: int
+    goals_scored: int
+    goals_conceded: int
+    win_rate: float
+    my_club: bool
+    ranking_position: int | None
+    leagues: list[ItemLeague]
+    matches: list[ItemMatch]
 
 
 # -----------------------------------------------------------
@@ -61,19 +94,36 @@ class PlayerCreateResponse(BaseModel):
     is_active: bool
 
 
-# -----------------------------------------------------------
-# Obtener lineup club ---------------------------------------
-# -----------------------------------------------------------
-class LineupStarterResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
+# Obtener historial de partidos de un club
+class OpponentClub(BaseModel):
     id: str
-    order: int
+    name: str
+    avatar_url: str
 
 
-class GetLineupResponse(BaseModel):
-    # se construir armando un diccionario a mano, no desde un objeto único.
-    # ie nunca vamos a hacer .formation .starters, etc
-    formation: str  # en la bbdd sale como positions
-    starters: list[LineupStarterResponse]
-    substitutes: list[str]
+class MatchResult(BaseModel):
+    club_score: int
+    opponent_score: int
+
+
+class GetMatchHistoryItemResponse(BaseModel):
+    match_id: str
+    league_id: str | None
+    league_name: str | None
+    type: MatchType
+    status: MatchStatus
+    opponent_club: OpponentClub
+    match_result: MatchResult | None
+
+
+class PaginatedMatchHistoryResponse(BaseModel):
+    items: list[GetMatchHistoryItemResponse]
+    total_pages: int = Field(serialization_alias="totalPages")
+
+
+# Output: 200 (OK: [{"id": "str", "league_id": "str (opt)",
+# "league_name": "str (opt)", "type": "league|friendly",
+# "status": "finished|scheduled|in_progress",
+# "opponent_club": {"id": "str", "name": "str", "avatar_url": "str"},
+# "result": {"club_score": "int", "opponent_score": "int"}}, ...])
+# | 400 (Bad Request) | 401 (No autorizado) | 404 (No encontrado)

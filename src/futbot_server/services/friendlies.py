@@ -1,9 +1,8 @@
-import math
-
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from futbot_server.core.dependecies import calculate_pagination, validate_lineup
 from futbot_server.core.exceptions import (
     BadRequestError,
     ConflictError,
@@ -11,6 +10,7 @@ from futbot_server.core.exceptions import (
     NotFoundError,
     ValidationError,
 )
+from futbot_server.core.websockets import ws_manager
 from futbot_server.models.club import Club, Lineup, LineupPlayer
 from futbot_server.models.competition import Match
 from futbot_server.models.enums import FriendlyStatus, LineupRole, MatchType
@@ -26,10 +26,10 @@ from futbot_server.schemas.friendlies import (
     FriendlyListResponse,
     FriendlyOpponentClub,
     FriendlyResult,
-    LineupInput,
     ResolveFriendlyRequest,
     ResolveFriendlyResponse,
 )
+from futbot_server.schemas.inbox import InboxItemType
 from futbot_server.schemas.match import MatchCreatePayload
 from futbot_server.services.lineup import get_starting_position
 from futbot_server.services.match import create_match_service
@@ -75,36 +75,8 @@ async def create_friendly_service(
     if existing_invite is not None:
         raise ConflictError(message="Ya existe un amistoso pendiente con este usuario")
 
-    if len(data.lineup.starters) != 3 or len(data.lineup.substitutes) != 3:
-        raise ValidationError(
-            message="La alineación debe tener exactamente 3 titulares y 3 suplentes"
-        )
-
-    if {s.order for s in data.lineup.starters} != {1, 2, 3}:
-        raise ValidationError(message="El orden de los titulares debe ser 1, 2 y 3")
-
-    starter_ids = [s.id for s in data.lineup.starters]
-    all_player_ids = set(starter_ids + data.lineup.substitutes)
-    if len(all_player_ids) != 6:
-        raise ValidationError(message="Los jugadores no pueden repetirse en la alineación")
-
-    players_query = select(Player).where(
-        Player.id.in_(all_player_ids),
-        Player.club_id == user_club.id,
-        Player.is_active,
-    )
-    players = (await db.execute(players_query)).scalars().all()
-
-    if len(players) != 6:
-        raise ValidationError(
-            message="Uno o más jugadores no pertenecen a tu club o están inactivos"
-        )
-
-    for player in players:
-        if player.behavior_id is None:
-            raise ValidationError(
-                message=f"El jugador '{player.name}' no tiene un comportamiento asignado"
-            )
+    # Validar el lineup
+    await validate_lineup(db, data.lineup, user_club)
 
     lineup = Lineup(positions=data.lineup.formation)
     db.add(lineup)
@@ -140,6 +112,18 @@ async def create_friendly_service(
 
     await db.commit()
     await db.refresh(invite)
+
+    await ws_manager.send_personal_message(
+        invite.opponent_id,
+        {
+            "event": "INBOX_NEW",
+            "data": {
+                "id": str(invite.id),
+                "type": InboxItemType.FRIENDLY_INVITE.value,
+                "status": invite.status,
+            },
+        },
+    )
 
     return FriendlyCreateResponse(
         id=str(invite.id),
@@ -189,16 +173,8 @@ async def friendly_list_service(
 
     # Conteo y total_pages
     count = select(func.count()).select_from(FriendlyInvite).where(*filters)
-    total_items = (await db.execute(count)).scalar_one()
-    if page is not None:
-        pageSize = pageSize or 10
-        stmt = stmt.offset((page - 1) * pageSize).limit(pageSize)
-        total_pages = math.ceil(total_items / pageSize)
-    elif total_items > 0:
-        total_pages = 1
-    else:
-        total_pages = 0
-
+    pagecalc = calculate_pagination(page, pageSize, (await db.execute(count)).scalar_one())
+    total_pages = pagecalc.total_pages
     invites = (await db.execute(stmt)).scalars().all()
 
     # Traigo los clubs del rival
@@ -307,33 +283,6 @@ async def get_club(db: AsyncSession, user_id: str) -> Club:
     return club
 
 
-async def validate_lineup(db: AsyncSession, lineup: LineupInput, club: Club) -> None:
-    if not lineup.starters:
-        raise ValidationError("La alineación necesita al menos un titular")
-
-    all_ids_players = [s.id for s in lineup.starters] + lineup.substitutes
-
-    # con set los duplicados desaparecen
-    # no deberia pasar pero por si las moscas
-    if len(all_ids_players) != len(set(all_ids_players)):
-        raise ValidationError("Hay jugadores repetidos en la alineación")
-
-    result = await db.execute(
-        select(Player).where(Player.id.in_(all_ids_players), Player.is_active)
-    )
-    players = result.scalars().all()
-
-    if len(players) != len(all_ids_players):
-        raise ValidationError("Algunos jugadores de la alineación no existen")
-
-    for player in players:
-        if player.club_id != club.id:
-            raise ValidationError("Todos los jugadores deben ser de tu club")
-        if player.behavior_id is None:
-            raise ValidationError("Todos los jugadores deben tener un comportamiento asignado")
-
-
-# ------
 async def resolve_friendly(
     db: AsyncSession,
     invite_id: str,
@@ -347,6 +296,7 @@ async def resolve_friendly(
             raise ValidationError("Se requiere lineup cuando se acepta el amistoso")
 
         club = await get_club(db, current_user.id)
+
         await validate_lineup(db, data.lineup, club)
 
         sender_club = await get_club(db, invite.sender_id)
@@ -471,6 +421,19 @@ async def resolve_friendly(
         sender_id=invite.sender_id,
         opponent_id=invite.opponent_id,
         match_id=invite.match_id,
+    )
+
+    await ws_manager.send_personal_message(
+        invite.sender_id,
+        {
+            "event": "INBOX_UPDATE",
+            "data": {
+                "id": str(invite.id),
+                "type": InboxItemType.FRIENDLY_INVITE.value,
+                "status": invite.status,
+                "match_id": invite.match_id,
+            },
+        },
     )
 
     return friendly_response

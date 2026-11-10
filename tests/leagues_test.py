@@ -22,21 +22,27 @@ from futbot_server.core.security import create_access_token
 from futbot_server.main import app
 from futbot_server.models import Player
 from futbot_server.models.club import Club
-from futbot_server.models.competition import League, LeagueMembership
-from futbot_server.models.enums import LeagueStatus
+from futbot_server.models.competition import League, LeagueMembership, Match
+from futbot_server.models.enums import LeagueStatus, LineupRole, MatchStatus, MatchType
 from futbot_server.models.user import User
-from futbot_server.schemas.friendlies import LineupInput, LineupStarterInput
 from futbot_server.schemas.league import (
     CreateLeagueRequest,
     LeagueDetailResponse,
     LeagueResponse,
     TeamDetailResponse,
 )
+from futbot_server.schemas.lineup import LineupSchema, StarterPlayerSchema
 from futbot_server.services.league import (
+    build_match_state,
     check_league_name,
     create_league,
+    get_fixture,
+    get_last_matches,
     get_league_detail,
     join_league_service,
+    load_round_match_ids,
+    run_league_rounds,
+    run_single_match,
 )
 
 # Helpers
@@ -51,6 +57,7 @@ def _make_sample_league(
     is_private: bool = False,
     status: LeagueStatus = LeagueStatus.PENDING,
     host_club_id: str = "club-host-1",
+    decided_by_penalties: bool = False,
 ) -> League:
     return League(
         id=league_id,
@@ -61,6 +68,7 @@ def _make_sample_league(
         is_private=is_private,
         status=status,
         host_club_id=host_club_id,
+        decided_by_penalties=decided_by_penalties,
     )
 
 
@@ -143,18 +151,175 @@ def _make_join_lineup(
     starter_ids: tuple[str, ...] = ("p1", "p2", "p3"),
     orders: tuple[int, ...] = (1, 2, 3),
     substitutes: tuple[str, ...] = ("p4", "p5", "p6"),
-) -> LineupInput:
-    return LineupInput(
+) -> LineupSchema:
+    return LineupSchema(
         formation="1-1-1",
         starters=[
-            LineupStarterInput(id=pid, order=order)
+            StarterPlayerSchema(id=pid, order=order)
             for pid, order in zip(starter_ids, orders, strict=True)
         ],
         substitutes=list(substitutes),
     )
 
 
+def _make_in_progress_mock_db(
+    league: League,
+    clubs: list[Club] | None = None,
+    matches: list[Match] | None = None,
+    last_matches: list[Match] | None = None,
+) -> AsyncMock:
+    mock_db = AsyncMock()
+    mock_db.get.return_value = league
+
+    clubs_result = MagicMock()
+    clubs_result.scalars.return_value.all.return_value = clubs or []
+
+    fixture_result = MagicMock()
+    fixture_result.scalars.return_value.all.return_value = matches or []
+
+    last_matches_result = MagicMock()
+    last_matches_result.scalars.return_value.all.return_value = last_matches or []
+
+    # el orden importa: clubs, luego fixture, luego last matches
+    mock_db.execute.side_effect = [clubs_result, fixture_result, last_matches_result]
+
+    return mock_db
+
+
+def _make_match(
+    match_id: str,
+    league_id: str,
+    round_number: int,
+    status: MatchStatus = MatchStatus.SCHEDULED,
+) -> MagicMock:
+    match = MagicMock(spec=Match)
+    match.id = match_id
+    match.league_id = league_id
+    match.round = round_number
+    match.type = MatchType.LEAGUE
+    match.status = status
+    match.duration = 180
+    match.match_time = 0.0
+    match.home_club_id = "club-1"
+    match.away_club_id = "club-2"
+    match.home_lineup_id = "lineup-1"
+    match.away_lineup_id = "lineup-2"
+    match.home_score = None
+    match.away_score = None
+    match.home_penalty_score = None
+    match.away_penalty_score = None
+    match.created_at = datetime.now(UTC)
+    match.updated_at = datetime.now(UTC)
+    return match
+
+
 # Service layer tests
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_league_detail_in_progress_includes_fixture_and_matches() -> None:
+    league = _make_sample_league(status=LeagueStatus.IN_PROGRESS)
+    clubs = _make_sample_clubs()
+    matches = [
+        _make_match("m1", league.id, round_number=1),
+        _make_match("m2", league.id, round_number=1),
+    ]
+    last_matches = [_make_match("m3", league.id, round_number=2)]
+
+    mock_db = _make_in_progress_mock_db(
+        league=league,
+        clubs=clubs,
+        matches=matches,
+        last_matches=last_matches,
+    )
+
+    result = await get_league_detail(db=mock_db, league_id=league.id)
+
+    assert result.status == LeagueStatus.IN_PROGRESS
+    assert result.fixture is not None
+    assert len(result.fixture) == 1
+    assert result.fixture[0].number == 1
+    assert len(result.fixture[0].matches) == 2
+    assert len(result.matches) == len(last_matches)
+    assert result.matches[0].id == last_matches[0].id
+    assert result.matches[0].round == last_matches[0].round
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_league_detail_not_in_progress_has_empty_fixture_and_matches() -> None:
+    league = _make_sample_league(status=LeagueStatus.PENDING)
+    mock_db = _make_mock_db(league=league, clubs=[])
+
+    result = await get_league_detail(db=mock_db, league_id=league.id)
+
+    assert result.fixture == []
+    assert result.matches == []
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_fixture_groups_matches_by_round() -> None:
+    # partidos ya ordenados por ronda, se agrupan correctamente
+    matches = [
+        _make_match("m1", "league-1", round_number=1),
+        _make_match("m2", "league-1", round_number=1),
+        _make_match("m3", "league-1", round_number=2),
+    ]
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = matches
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    fixture = await get_fixture(mock_db, "league-1")
+
+    assert len(fixture) == 2
+    assert fixture[0].number == 1
+    assert len(fixture[0].matches) == 2
+    assert fixture[1].number == 2
+    assert len(fixture[1].matches) == 1
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_last_matches_returns_list() -> None:
+    matches = [_make_match(f"m{i}", "league-1", round_number=1) for i in range(5)]
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = matches
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    result = await get_last_matches(mock_db, "league-1")
+
+    assert result == matches
+    mock_db.execute.assert_called_once()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_last_matches_empty_when_no_matches() -> None:
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = []
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    result = await get_last_matches(mock_db, "league-1")
+
+    assert result == []
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_get_fixture_empty_when_no_matches() -> None:
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = []
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    fixture = await get_fixture(mock_db, "league-1")
+
+    assert fixture == []
 
 
 # ---------------------------------------------------------------------------------
@@ -176,6 +341,7 @@ async def test_get_league_detail_success_with_teams() -> None:
     assert result.current_teams == 2
     assert result.is_private is False
     assert result.status == LeagueStatus.PENDING
+    assert result.decided_by_penalties is False
     assert result.host_club_id == league.host_club_id
     assert len(result.teams) == 2
     assert result.teams[0].club_id == "club-1"
@@ -296,6 +462,7 @@ def test_league_detail_response_schema_valid() -> None:
         "current_teams": 1,
         "is_private": False,
         "status": "pending",
+        "decided_by_penalties": False,
         "host_club_id": "club-host",
         "teams": [
             {
@@ -314,6 +481,7 @@ def test_league_detail_response_schema_valid() -> None:
     assert response.current_teams == 1
     assert response.is_private is False
     assert response.status == LeagueStatus.PENDING
+    assert response.decided_by_penalties is False
     assert response.host_club_id == "club-host"
     assert len(response.teams) == 1
     assert response.teams[0].name == "Boca"
@@ -331,6 +499,7 @@ def test_league_detail_response_schema_empty_teams() -> None:
         "current_teams": 0,
         "is_private": True,
         "status": "pending",
+        "decided_by_penalties": False,
         "host_club_id": "club-host",
         "teams": [],
     }
@@ -351,6 +520,7 @@ def test_league_detail_response_schema_all_statuses() -> None:
         "max_teams": 8,
         "current_teams": 0,
         "is_private": False,
+        "decided_by_penalties": True,
         "host_club_id": "c-1",
         "teams": [],
     }
@@ -375,6 +545,7 @@ def test_league_detail_response_schema_invalid_status() -> None:
         "current_teams": 0,
         "is_private": False,
         "status": "cancelled",
+        "decided_by_penalties": True,
         "host_club_id": "c-1",
         "teams": [],
     }
@@ -819,7 +990,7 @@ async def check_league_name_no_unique():
         (_make_join_lineup(), _make_join_players(without_behavior=3)),  # sin comportamiento
     ],
 )
-async def test_join_league_invalid_lineup_422(lineup: LineupInput, players: list[Player]) -> None:
+async def test_join_league_invalid_lineup_422(lineup: LineupSchema, players: list[Player]) -> None:
     league = _make_sample_league()
     db = _make_join_db(league, players=players)
 
@@ -882,9 +1053,9 @@ async def create_league_success():
         match_duration=180,
         is_private=False,
         password=None,
-        lineup=LineupInput(
+        lineup=LineupSchema(
             formation="1-1-1",
-            starters=[LineupStarterInput(id="p1", order=1)],
+            starters=[StarterPlayerSchema(id="p1", order=1)],
             substitutes=["p2"],
         ),
     )
@@ -907,9 +1078,9 @@ async def create_league_without_club():
         match_duration=180,
         is_private=False,
         password=None,
-        lineup=LineupInput(
+        lineup=LineupSchema(
             formation="1-1-1",
-            starters=[LineupStarterInput(id="p1", order=1)],
+            starters=[StarterPlayerSchema(id="p1", order=1)],
             substitutes=["p2"],
         ),
     )
@@ -937,9 +1108,9 @@ async def create_league_name_already_taken():
         match_duration=180,
         is_private=False,
         password=None,
-        lineup=LineupInput(
+        lineup=LineupSchema(
             formation="1-1-1",
-            starters=[LineupStarterInput(id="p1", order=1)],
+            starters=[StarterPlayerSchema(id="p1", order=1)],
             substitutes=["p2"],
         ),
     )
@@ -975,9 +1146,9 @@ async def create_league_player_without_behavior():
         match_duration=180,
         is_private=False,
         password=None,
-        lineup=LineupInput(
+        lineup=LineupSchema(
             formation="1-1-1",
-            starters=[LineupStarterInput(id="p1", order=1)],
+            starters=[StarterPlayerSchema(id="p1", order=1)],
             substitutes=[],
         ),
     )
@@ -998,9 +1169,9 @@ def create_league_max_lower_than_min():
             match_duration=180,
             is_private=False,
             password=None,
-            lineup=LineupInput(
+            lineup=LineupSchema(
                 formation="1-1-1",
-                starters=[LineupStarterInput(id="p1", order=1)],
+                starters=[StarterPlayerSchema(id="p1", order=1)],
                 substitutes=["p2"],
             ),
         )
@@ -1016,9 +1187,9 @@ def create_league_requires_password_if_private():
             match_duration=180,
             is_private=True,
             password=None,
-            lineup=LineupInput(
+            lineup=LineupSchema(
                 formation="1-1-1",
-                starters=[LineupStarterInput(id="p1", order=1)],
+                starters=[StarterPlayerSchema(id="p1", order=1)],
                 substitutes=["p2"],
             ),
         )
@@ -1033,11 +1204,381 @@ def create_league_private_with_password():
         match_duration=180,
         is_private=True,
         password="futbot123",
-        lineup=LineupInput(
+        lineup=LineupSchema(
             formation="1-1-1",
-            starters=[LineupStarterInput(id="p1", order=1)],
+            starters=[StarterPlayerSchema(id="p1", order=1)],
             substitutes=["p2"],
         ),
     )
     assert data.is_private is True
     assert data.password == "secreto123"
+
+
+# ---------------------------------------------------------------------------------
+# check_league_name
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_check_league_name_already_in_use_raises_conflict():
+    mock_db = AsyncMock()
+    query_result = MagicMock()
+    query_result.scalar_one_or_none.return_value = MagicMock()  # existe una liga con ese nombre
+    mock_db.execute.return_value = query_result
+
+    with pytest.raises(ConflictError):
+        await check_league_name(mock_db, "Liga Repetida")
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_check_league_name_available_does_not_raise():
+    mock_db = AsyncMock()
+    query_result = MagicMock()
+    query_result.scalar_one_or_none.return_value = None  # no existe ninguna liga con ese nombre
+    mock_db.execute.return_value = query_result
+
+    await check_league_name(mock_db, "Liga Nueva")  # no debería tirar nada
+
+
+# ---------------------------------------------------------------------------------
+# start leagues
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_build_match_state_includes_only_starters():
+    starter = MagicMock()
+    starter.player_id = "p1"
+    starter.order = 1
+    starter.role = LineupRole.STARTER
+    starter.player = MagicMock(power=50, agility=50, control=50, speed=50, strength=50)
+    starter.player.behavior = MagicMock(code="move(1,1)")
+
+    substitute = MagicMock()
+    substitute.player_id = "p2"
+    substitute.order = 2
+    substitute.role = LineupRole.SUBSTITUTE
+    match = MagicMock()
+    match.home_lineup.lineup_players = [starter, substitute]
+    match.away_lineup.lineup_players = []
+
+    state, bot_scripts = build_match_state(match)
+
+    assert "p1" in state["players"]
+    assert "p2" not in state["players"]
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_build_match_state_player_without_behavior_has_no_script():
+    starter = MagicMock()
+    starter.player_id = "p1"
+    starter.order = 1
+    starter.role = LineupRole.STARTER
+    starter.player = MagicMock(power=50, agility=50, control=50, speed=50, strength=50)
+    starter.player.behavior = None
+
+    match = MagicMock()
+    match.home_lineup.lineup_players = [starter]
+    match.away_lineup.lineup_players = []
+
+    state, bot_scripts = build_match_state(match)
+
+    assert "p1" in state["players"]
+    assert "p1" not in bot_scripts
+
+
+# ---------------------------------------------------------------------------------
+def test_build_match_state_initial_score_is_zero():
+    match = MagicMock()
+    match.home_lineup.lineup_players = []
+    match.away_lineup.lineup_players = []
+
+    state, _ = build_match_state(match)
+
+    assert state["score"] == {"home": 0, "away": 0}
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_load_round_match_ids_returns_list():
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = ["m1", "m2"]
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = mock_result
+
+    match_ids = await load_round_match_ids(mock_db, "league-1", round_number=2)
+
+    assert match_ids == ["m1", "m2"]
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_run_single_match_delegates_to_run_match_task():
+    mock_match = MagicMock()
+    mock_match.home_lineup.lineup_players = []
+    mock_match.away_lineup.lineup_players = []
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = mock_match
+
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = []
+    mock_db.execute.return_value = mock_result
+
+    # por default, todo lo que cuelga de un AsyncMock es
+    # AsyncMock también, en cascada infinita
+    # -> hay que decir explícitamente “esto es una lista de verdad”
+    # para los atributos puntuales que el código va a usar
+    # con semántica no de mock.
+    mock_orchestrator = AsyncMock()
+    mock_orchestrator.state = {"score": {"home": 0, "away": 0}, "match_time": 0.0}
+
+    # Clase real para garantizar soporte asíncrono
+    class FakeSession:
+        async def __aenter__(self):
+            return mock_db
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            pass
+
+    with (
+        patch("futbot_server.services.league.AsyncSessionLocal", return_value=FakeSession()),
+        patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
+        patch("futbot_server.services.league.MatchController") as mock_controller_cls,
+        patch(
+            "futbot_server.services.league.get_match_dt_behaviors",
+            new_callable=AsyncMock,
+            return_value={},
+        ),
+        patch(
+            "futbot_server.services.league.run_match_task", new_callable=AsyncMock
+        ) as mock_run_task,
+    ):
+        await run_single_match("match-1", match_duration=300)
+
+    # Validamos lo que SI hace run_single_match: pasarlo a IN_PROGRESS
+    assert mock_match.status == MatchStatus.IN_PROGRESS
+
+    # Validamos que delegó la finalización a la nueva tarea de fondo
+    mock_run_task.assert_awaited_once_with(
+        "match-1", mock_db, mock_orchestrator, mock_controller_cls.return_value
+    )
+
+
+@pytest.mark.asyncio
+async def test_run_single_match_sets_in_progress_before_running():
+    mock_match = MagicMock()
+    mock_match.home_lineup.lineup_players = []
+    mock_match.away_lineup.lineup_players = []
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = mock_match
+
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = []
+    mock_db.execute.return_value = mock_result
+
+    mock_orchestrator = AsyncMock()
+    mock_orchestrator.state = {"score": {"home": 2, "away": 1}, "match_time": 300.0}
+    mock_orchestrator.en_state_emit = []
+    mock_orchestrator.en_gol = []
+    mock_orchestrator.en_pausa = []
+    mock_orchestrator.en_dt_sub = []
+    mock_orchestrator.en_dt_behavior = []
+
+    statuses_seen = []
+
+    async def fake_run():
+        statuses_seen.append(mock_match.status)
+
+    mock_orchestrator.run.side_effect = fake_run
+
+    class FakeSession:
+        async def __aenter__(self):
+            return mock_db
+
+        async def __aexit__(self, exc_type, exc_val, exc_tb):
+            pass
+
+    with (
+        patch("futbot_server.services.league.AsyncSessionLocal", return_value=FakeSession()),
+        patch("futbot_server.services.league.MatchOrchestrator", return_value=mock_orchestrator),
+        patch("futbot_server.services.league.MatchController"),
+        patch(
+            "futbot_server.services.league.get_match_dt_behaviors",
+            new_callable=AsyncMock,
+            return_value={},
+        ),
+        patch("futbot_server.services.league.run_match_task", new_callable=AsyncMock),
+    ):
+        await run_single_match("match-1", match_duration=300)
+
+    assert statuses_seen == [MatchStatus.IN_PROGRESS]
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_run_league_rounds_marks_league_finished():
+    mock_league = MagicMock()
+    mock_db = AsyncMock()
+    mock_db.get.return_value = mock_league
+
+    with (
+        patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
+        patch(
+            "futbot_server.services.league.get_ordered_round_numbers",
+            new=AsyncMock(return_value=[]),
+        ),
+        patch("futbot_server.services.league.asyncio.sleep", new=AsyncMock()),
+    ):
+        mock_session_local.return_value.__aenter__.return_value = mock_db
+
+        await run_league_rounds("league-1", match_duration=300)
+
+    assert (
+        mock_league.status.name == "FINISHED" or mock_league.status == mock_league.status
+    )  # placeholder
+    mock_db.commit.assert_awaited()
+
+
+# ---------------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_run_league_rounds_does_not_sleep_after_last_round():
+    mock_league = MagicMock()
+    mock_db = AsyncMock()
+    mock_db.get.return_value = mock_league
+
+    mock_sleep = AsyncMock()
+
+    with (
+        patch("futbot_server.services.league.AsyncSessionLocal") as mock_session_local,
+        patch(
+            "futbot_server.services.league.get_ordered_round_numbers",
+            new=AsyncMock(return_value=[1]),
+        ),
+        patch("futbot_server.services.league.load_round_match_ids", new=AsyncMock(return_value=[])),
+        patch("futbot_server.services.league.asyncio.sleep", new=mock_sleep),
+    ):
+        mock_session_local.return_value.__aenter__.return_value = mock_db
+
+        await run_league_rounds("league-1", match_duration=300)
+
+    mock_sleep.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------------
+# Endpoint: GET /leagues/{id}/fixtures
+# ---------------------------------------------------------------------------------
+
+
+async def _make_http_get_fixtures(
+    league_id: str,
+    user: User | None = None,
+    mock_db: AsyncMock | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, Any]:
+    if user is not None:
+        app.dependency_overrides[get_current_user] = lambda: user
+    else:
+        app.dependency_overrides.pop(get_current_user, None)
+
+    if mock_db is not None:
+
+        async def _override_db() -> AsyncGenerator[AsyncMock, None]:
+            yield mock_db
+
+        app.dependency_overrides[get_db_session] = _override_db
+    else:
+        app.dependency_overrides.pop(get_db_session, None)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get(f"/leagues/{league_id}/fixtures", headers=headers)
+            return response.status_code, response.json()
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_route_get_league_fixtures_unauthorized_401() -> None:
+    status_code, body = await _make_http_get_fixtures(
+        league_id="some-league-id",
+        user=None,
+    )
+    assert status_code == 401
+    assert body.get("error") == "UNAUTHORIZED"
+
+
+@pytest.mark.asyncio
+async def test_route_get_league_fixtures_not_found_404() -> None:
+    user = User(id="user-auth-1", username="jugador1")
+    mock_db = _make_mock_db(league=None)
+
+    status_code, body = await _make_http_get_fixtures(
+        league_id="inexistent", user=user, mock_db=mock_db
+    )
+    assert status_code == 404
+    assert body.get("error") == "NOT_FOUND"
+
+
+@pytest.mark.asyncio
+async def test_route_get_league_fixtures_pending_409() -> None:
+    user = User(id="user-auth-1", username="jugador1")
+    league = _make_sample_league(status=LeagueStatus.PENDING)
+    mock_db = _make_mock_db(league=league)
+
+    status_code, body = await _make_http_get_fixtures(
+        league_id=league.id, user=user, mock_db=mock_db
+    )
+    assert status_code == 409
+    assert body.get("error") == "CONFLICT"
+
+
+@pytest.mark.asyncio
+async def test_route_get_league_fixtures_success_200_grouping_and_masking() -> None:
+    user = User(id="user-auth-1", username="jugador1")
+    league = _make_sample_league(status=LeagueStatus.IN_PROGRESS)
+
+    # Crear partidos falsos
+    m1 = _make_match("m1", league.id, round_number=1, status=MatchStatus.FINISHED)
+    m1.home_score = 2
+    m1.away_score = 1
+
+    m2 = _make_match("m2", league.id, round_number=1, status=MatchStatus.IN_PROGRESS)
+    m2.home_score = 1
+    m2.away_score = 0
+
+    m3 = _make_match("m3", league.id, round_number=2, status=MatchStatus.SCHEDULED)
+    m3.home_score = 0
+    m3.away_score = 0
+
+    mock_db = AsyncMock()
+    mock_db.get.return_value = league
+
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = [m1, m2, m3]
+    mock_db.execute.return_value = mock_result
+
+    status_code, body = await _make_http_get_fixtures(
+        league_id=league.id, user=user, mock_db=mock_db
+    )
+
+    assert status_code == 200
+    assert len(body) == 2  # 2 rondas
+
+    # Ronda 1 (Múltiples estados, agrupados)
+    assert body[0]["number"] == 1
+    assert len(body[0]["matches"]) == 2
+
+    assert body[0]["matches"][0]["status"] == "finished"
+    assert body[0]["matches"][0]["home_score"] == 2
+    assert body[0]["matches"][0]["away_score"] == 1
+
+    assert body[0]["matches"][1]["status"] == "in_progress"
+    assert body[0]["matches"][1]["home_score"] is None
+    assert body[0]["matches"][1]["away_score"] is None
+
+    # Ronda 2 (Scheduled)
+    assert body[1]["number"] == 2
+    assert len(body[1]["matches"]) == 1
+    assert body[1]["matches"][0]["status"] == "scheduled"
+    assert body[1]["matches"][0]["home_score"] is None

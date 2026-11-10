@@ -42,7 +42,11 @@ def override_db_dependency(db_session: AsyncSession) -> Generator[None, None, No
 
 # helpers para crear usuarios y clubes
 async def _create_user(db: AsyncSession, prefix: str) -> User:
-    user = User(username=f"{prefix}_{uuid.uuid4().hex[:8]}", password_hash="hash")
+    user = User(
+        username=f"{prefix}_{uuid.uuid4().hex[:8]}",
+        email=f"{prefix}_{uuid.uuid4().hex[:8]}@example.com",
+        password_hash="hash",
+    )
     db.add(user)
     await db.commit()
     await db.refresh(user)

@@ -1,17 +1,27 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, WebSocket
 
 from futbot_server.core.database import DbSessionDep
-from futbot_server.core.dependecies import get_current_user
-from futbot_server.core.exceptions import ForbiddenError, NotFoundError
-from futbot_server.models import Club
+from futbot_server.core.dependecies import get_club_for_owner, get_current_user
+from futbot_server.core.exceptions import NotFoundError
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.user import User
 from futbot_server.schemas.behaviors import (
     BehaviorCreate,
     BehaviorResponse,
+    BehaviorUpdate,
+    DTBehaviorResponse,
     PaginatedBehaviorResponse,
 )
-from futbot_server.services.behaviors import create_behavior, list_behaviors_service
+from futbot_server.services.behaviors import (
+    create_behavior,
+    create_demo_service,
+    delete_behavior_service,
+    demo_stream_service,
+    get_dt_behavior_service,
+    list_behaviors_service,
+    update_behavior_service,
+    update_dt_behavior_service,
+)
 
 router = APIRouter(prefix="/behaviors", tags=["Comportamientos"])
 
@@ -44,6 +54,24 @@ async def create_behavior_endpoint(
     return BehaviorResponse.model_validate(behavior)
 
 
+@router.get("/dt", response_model=DTBehaviorResponse)
+async def get_dt_behavior(
+    db: DbSessionDep, current_user: User = Depends(get_current_user)
+) -> DTBehaviorResponse:
+    DTbehavior = await get_dt_behavior_service(db, current_user)
+
+    return DTBehaviorResponse.model_validate(DTbehavior)
+
+
+@router.patch("/dt", status_code=200)
+async def patch_dt_behavior(
+    data: BehaviorUpdate,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await update_dt_behavior_service(db, data, current_user)
+
+
 @router.get("/{behavior_id}", response_model=BehaviorResponse)
 async def get_behavior(
     behavior_id: str, db: DbSessionDep, current_user: User = Depends(get_current_user)
@@ -52,8 +80,53 @@ async def get_behavior(
     if not behavior:
         raise NotFoundError(message="El comportamiento no existe")
 
-    club = await db.get(Club, behavior.club_id)
-    if not club or club.owner_id != current_user.id:
-        raise ForbiddenError(message="No tienes permiso para ver este comportamiento")
+    await get_club_for_owner(db=db, club_id=behavior.club_id, current_user=current_user)
 
     return BehaviorResponse.model_validate(behavior)
+
+
+# No se devuelve nada, pero es modificable de ser necesario
+# puedo devolver un response_model = BehaviorResponse
+@router.patch("/{id}", status_code=200)
+async def patch_behavior(
+    id: str,
+    data: BehaviorUpdate,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await update_behavior_service(db, id, data, current_user)
+
+
+@router.websocket("/{demo_id}/ws/watch")
+async def match_stream(websocket: WebSocket, demo_id: str) -> None:
+    await demo_stream_service(websocket, demo_id)
+
+
+@router.post(
+    "/{behavior_id}/simulate",
+)
+async def simulate_behavior(
+    behavior_id: str, db: DbSessionDep, current_user: User = Depends(get_current_user)
+) -> dict[str, str]:
+    behavior = await db.get(Behavior, behavior_id)
+    if not behavior:
+        raise NotFoundError(message="El comportamiento no existe")
+
+    await get_club_for_owner(db=db, club_id=behavior.club_id, current_user=current_user)
+
+    demo_id_str = await create_demo_service(db=db, behavior_id=behavior_id)
+
+    return {"id": demo_id_str, "message": "Match created and ready for connections"}
+
+
+@router.delete("/{id}", status_code=200)
+async def delete_behavior(
+    id: str,
+    db: DbSessionDep,
+    current_user: User = Depends(get_current_user),
+) -> None:
+    await delete_behavior_service(
+        db=db,
+        behavior_id=id,
+        current_user=current_user,
+    )

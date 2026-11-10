@@ -1,8 +1,8 @@
-import math
-
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
+from futbot_server.core.dependecies import calculate_pagination
 from futbot_server.core.exceptions import ForbiddenError, NotFoundError
 from futbot_server.models.behavior import Behavior
 from futbot_server.models.club import Club
@@ -58,6 +58,21 @@ async def get_players_by_id(db: AsyncSession, player_id: str, current_user: User
     return player
 
 
+async def get_players_by_id_internal(db: AsyncSession, player_id: str) -> Player:
+    """
+    Uso interno (motor del partido). No requiere validación de usuario
+    y carga el behavior automáticamente.
+    """
+    stmt = select(Player).options(selectinload(Player.behavior)).where(Player.id == player_id)
+    result = await db.execute(stmt)
+    player = result.scalar_one_or_none()
+
+    if player is None:
+        raise NotFoundError(message="No existe el jugador suplente")
+
+    return player
+
+
 # devolver players por club
 async def list_players_club(
     db: AsyncSession,
@@ -89,20 +104,11 @@ async def list_players_club(
                 filtered_players.append(p)
         players = filtered_players
 
-    if page_size is None:
-        page_size = 10
-
     total_items = len(players)
 
-    # Paginación en memoria
-    if page is None:
-        paginated = players
-        tot_pages = 1 if players else 0
-    else:
-        start = (page - 1) * page_size
-        paginated = players[start : start + page_size]
-        tot_pages = math.ceil(total_items / page_size) if total_items > 0 else 0
-
+    pagination_data = calculate_pagination(page, page_size, total_items)
+    paginated = players[pagination_data.offset : pagination_data.offset + pagination_data.page_size]
+    tot_pages = pagination_data.total_pages
     items = [PlayerResponse.model_validate(p) for p in paginated]
 
     return PlayerSearchResponse(items=items, total_pages=tot_pages)

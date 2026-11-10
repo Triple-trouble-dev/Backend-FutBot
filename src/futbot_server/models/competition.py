@@ -44,7 +44,7 @@ class League(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         index=True,
         nullable=False,
     )
-
+    decided_by_penalties: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     memberships: Mapped[list["LeagueMembership"]] = relationship(
         "LeagueMembership",
         back_populates="league",
@@ -90,8 +90,36 @@ class LeagueMembership(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     goals_for: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     goals_against: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
+    penalty_goals_for: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    penalty_goals_against: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
     league: Mapped["League"] = relationship("League", back_populates="memberships")
     lineup: Mapped["Lineup"] = relationship("Lineup")
+
+
+# Tabla estadisticas de club
+class ClubStatistics(Base, UUIDPrimaryKeyMixin, TimestampMixin):
+    __tablename__ = "clubs_statistics"
+
+    club_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("clubs.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+    )
+
+    # Solo de ligas publicas
+    points: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    matches_played: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    wins: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    draws: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    losses: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    goals_for: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    goals_against: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    penalty_goals_for: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    penalty_goals_against: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    club: Mapped["Club"] = relationship("Club", back_populates="statistics")
 
 
 #   Tabla Partidos
@@ -139,6 +167,9 @@ class Match(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     )
     home_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     away_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    home_penalty_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    away_penalty_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     league: Mapped["League | None"] = relationship("League", back_populates="matches")
     home_lineup: Mapped["Lineup"] = relationship("Lineup", foreign_keys=[home_lineup_id])

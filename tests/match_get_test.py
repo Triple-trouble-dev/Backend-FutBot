@@ -18,6 +18,13 @@ def get_mock_match_payload(match_id: str, score: int | None = None, has_lineup: 
                     "number": 1,
                     "order": 1,
                     "behavior": {"id": "b1", "name": "Agresivo", "code": "move()"},
+                    "pacss": {
+                        "speed": 50,
+                        "control": 50,
+                        "power": 50,
+                        "agility": 50,
+                        "strength": 50,
+                    },
                 },
                 {
                     "id": "p2",
@@ -25,6 +32,13 @@ def get_mock_match_payload(match_id: str, score: int | None = None, has_lineup: 
                     "number": 2,
                     "order": 2,
                     "behavior": {"id": "b2", "name": "Defensivo", "code": "defend()"},
+                    "pacss": {
+                        "speed": 50,
+                        "control": 50,
+                        "power": 50,
+                        "agility": 50,
+                        "strength": 50,
+                    },
                 },
             ],
             "substitutes": [
@@ -33,6 +47,13 @@ def get_mock_match_payload(match_id: str, score: int | None = None, has_lineup: 
                     "name": "Suplente 1",
                     "number": 12,
                     "behavior": {"id": "b3", "name": "Pasivo", "code": "pass()"},
+                    "pacss": {
+                        "speed": 50,
+                        "control": 50,
+                        "power": 50,
+                        "agility": 50,
+                        "strength": 50,
+                    },
                 }
             ],
         }
@@ -51,6 +72,8 @@ def get_mock_match_payload(match_id: str, score: int | None = None, has_lineup: 
             "id": "club-home-1",
             "name": "Home Club",
             "avatar_url": "http://example.com/home.png",
+            "primary_color": "#FFFFFF",
+            "secondary_color": "#000000",
             "score": score,
             "lineup": lineup_data,
         },
@@ -58,6 +81,8 @@ def get_mock_match_payload(match_id: str, score: int | None = None, has_lineup: 
             "id": "club-away-1",
             "name": "Away Club",
             "avatar_url": "http://example.com/away.png",
+            "primary_color": "#FF0000",
+            "secondary_color": "#0000FF",
             "score": score if score is None else (score - 1),
             "lineup": lineup_data,
         },

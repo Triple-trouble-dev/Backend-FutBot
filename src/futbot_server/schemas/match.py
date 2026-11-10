@@ -62,12 +62,21 @@ class BehaviorInMatch(BaseModel):
     code: str
 
 
+class PACSSInMatch(BaseModel):
+    speed: int
+    control: int
+    power: int
+    agility: int
+    strength: int
+
+
 class StarterInMatch(BaseModel):
     id: str
     name: str
     number: int
     order: int
     behavior: BehaviorInMatch
+    pacss: PACSSInMatch
 
 
 class SubstituteInMatch(BaseModel):
@@ -75,6 +84,7 @@ class SubstituteInMatch(BaseModel):
     name: str
     number: int
     behavior: BehaviorInMatch
+    pacss: PACSSInMatch
 
 
 class LineUpInMatch(BaseModel):
@@ -88,7 +98,9 @@ class HomeHelper(BaseModel):
     name: str
     avatar_url: str
     score: int | None
-    lineup: LineUpInMatch | None
+    lineup: LineUpInMatch | None = None
+    primary_color: str
+    secondary_color: str
 
 
 class AwayHelper(BaseModel):
@@ -96,7 +108,9 @@ class AwayHelper(BaseModel):
     name: str
     avatar_url: str
     score: int | None
-    lineup: LineUpInMatch | None
+    lineup: LineUpInMatch | None = None
+    primary_color: str
+    secondary_color: str
 
 
 class MatchGetPayload(BaseModel):
@@ -108,3 +122,15 @@ class MatchGetPayload(BaseModel):
     match_time: float
     home: HomeHelper
     away: AwayHelper
+
+
+# clase para guardar los puntos de cada partido y luego cargarlo en membership
+class PointsFromMatch(BaseModel):
+    points: int = 0
+    wins: int = 0
+    draws: int = 0
+    losses: int = 0
+    goals_for: int = 0
+    goals_against: int = 0
+    penalty_goals_for: int = 0
+    penalty_goals_agains: int = 0

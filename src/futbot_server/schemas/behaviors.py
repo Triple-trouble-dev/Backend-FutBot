@@ -13,6 +13,13 @@ class BehaviorResponse(BehaviorCreate):
     model_config = ConfigDict(from_attributes=True)
 
 
+class DTBehaviorResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    club_id: str
+    code: str = Field(..., min_length=1, description="Código fuente del script (Python)")
+
+
 class PlayerBehaviorAssign(BaseModel):
     behavior_id: str = Field(..., description="UUID del comportamiento a asignar")
 
@@ -61,3 +68,8 @@ class PaginationMeta(BaseModel):
 class PaginatedBehaviorResponse(BaseModel):
     data: list[BehaviorResponseItem]
     meta: PaginationMeta
+
+
+class BehaviorUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=50)
+    code: str | None = Field(default=None)

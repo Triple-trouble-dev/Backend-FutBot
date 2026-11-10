@@ -2,9 +2,17 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from futbot_server.core.dependecies import get_club_from_user
 from futbot_server.core.exceptions import NotFoundError
 from futbot_server.schemas.behaviors import PaginatedBehaviorResponse
-from futbot_server.services.behaviors import get_club_from_user, list_behaviors_service
+from futbot_server.services.behaviors import list_behaviors_service
+
+
+# Helpers
+def _club_result(club):
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = club
+    return result
 
 
 # ---------------------------------------------------------------------------------
@@ -13,9 +21,12 @@ from futbot_server.services.behaviors import get_club_from_user, list_behaviors_
 @pytest.mark.asyncio
 async def test_get_club_from_user_success():
     club = MagicMock(id="club-1")
-    user = MagicMock(club=club)
+    user = MagicMock(id="u-1")
 
-    result = await get_club_from_user(MagicMock(), user)
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = _club_result(club)
+
+    result = await get_club_from_user(mock_db, user)
 
     assert result is club
 
@@ -23,16 +34,19 @@ async def test_get_club_from_user_success():
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_get_club_from_user_no_club():
-    user = MagicMock(club=None)
+    user = MagicMock(id="u-1")
+
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = _club_result(None)
 
     with pytest.raises(NotFoundError):
-        await get_club_from_user(MagicMock(), user)
+        await get_club_from_user(mock_db, user)
 
 
 # ---------------------------------------------------------------------------------
 # list_behaviors_service
 # ---------------------------------------------------------------------------------
-def mock_db_for_behaviors(total_items: int, behaviors: list):
+def mock_db_for_behaviors(total_items: int, behaviors: list, club=None):
 
     mock_count_result = MagicMock()
     mock_count_result.scalar_one.return_value = total_items
@@ -41,14 +55,17 @@ def mock_db_for_behaviors(total_items: int, behaviors: list):
     mock_items_result.scalars.return_value.all.return_value = behaviors
 
     mock_db = AsyncMock()
-    mock_db.execute.side_effect = [mock_count_result, mock_items_result]
+    mock_db.execute.side_effect = [
+        _club_result(club or MagicMock(id="club-1")),
+        mock_count_result,
+        mock_items_result,
+    ]
     return mock_db
 
 
 @pytest.mark.asyncio
 async def test_list_behaviors_success():
-    club = MagicMock(id="club-1")
-    user = MagicMock(club=club)
+    user = MagicMock(id="u-1")
 
     behavior_1 = MagicMock(id="b1")
     behavior_1.name = "Defense 1"
@@ -73,25 +90,25 @@ async def test_list_behaviors_success():
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_list_behaviors_club_not_found():
-    user = MagicMock(club=None)
+    mock_db = AsyncMock()
+    mock_db.execute.return_value = _club_result(None)
+    user = MagicMock(id="u-1")
 
     with pytest.raises(NotFoundError):
-        await list_behaviors_service(AsyncMock(), user)
+        await list_behaviors_service(mock_db, user)
 
 
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_list_behaviors_club_filter_always_applied():
-
-    club = MagicMock(id="club-1")
-    user = MagicMock(club=club)
+    user = MagicMock(id="u-1")
 
     mock_db = mock_db_for_behaviors(total_items=0, behaviors=[])
 
     await list_behaviors_service(mock_db, user, page=1, page_size=10)
 
-    count_query = mock_db.execute.call_args_list[0].args[0]
-    items_query = mock_db.execute.call_args_list[1].args[0]
+    count_query = mock_db.execute.call_args_list[1].args[0]
+    items_query = mock_db.execute.call_args_list[2].args[0]
 
     assert "club_id" in str(count_query).lower()
     assert "club_id" in str(items_query).lower()
@@ -100,28 +117,26 @@ async def test_list_behaviors_club_filter_always_applied():
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_list_behaviors_applies_q_filter():
-    club = MagicMock(id="club-1")
-    user = MagicMock(club=club)
+    user = MagicMock(id="u-1")
 
     mock_db = mock_db_for_behaviors(total_items=0, behaviors=[])
 
     await list_behaviors_service(mock_db, user, q="defen")
 
-    items_query = mock_db.execute.call_args_list[1].args[0]
+    items_query = mock_db.execute.call_args_list[2].args[0]
     assert "lower(behaviors.name)" in str(items_query).lower()
 
 
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_list_behaviors_no_q():
-    club = MagicMock(id="club-1")
-    user = MagicMock(club=club)
+    user = MagicMock(id="u-1")
 
     mock_db = mock_db_for_behaviors(total_items=0, behaviors=[])
 
     await list_behaviors_service(mock_db, user, q=None)
 
-    items_query = mock_db.execute.call_args_list[1].args[0]
+    items_query = mock_db.execute.call_args_list[2].args[0]
     assert "lower(behaviors.name)" not in str(items_query).lower()
 
 
@@ -129,22 +144,20 @@ async def test_list_behaviors_no_q():
 @pytest.mark.asyncio
 async def test_list_behaviors_empty_q():
     # q="" o solo espacios no debería aplicar el filtro (if q and q.strip()).
-    club = MagicMock(id="club-1")
-    user = MagicMock(club=club)
+    user = MagicMock(id="u-1")
 
     mock_db = mock_db_for_behaviors(total_items=0, behaviors=[])
 
     await list_behaviors_service(mock_db, user, q="   ")
 
-    items_query = mock_db.execute.call_args_list[1].args[0]
+    items_query = mock_db.execute.call_args_list[2].args[0]
     assert "lower(behaviors.name)" not in str(items_query).lower()
 
 
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_list_behaviors_empty_result():
-    club = MagicMock(id="club-1")
-    user = MagicMock(club=club)
+    user = MagicMock(id="u-1")
 
     mock_db = mock_db_for_behaviors(total_items=0, behaviors=[])
 
@@ -158,8 +171,7 @@ async def test_list_behaviors_empty_result():
 # ---------------------------------------------------------------------------------
 @pytest.mark.asyncio
 async def test_list_behaviors_pagination_math():
-    club = MagicMock(id="club-1")
-    user = MagicMock(club=club)
+    user = MagicMock(id="u-1")
 
     behavior = MagicMock(id="b1")
     behavior.name = "Defense 1"
@@ -175,8 +187,7 @@ async def test_list_behaviors_pagination_math():
 @pytest.mark.asyncio
 async def test_list_behaviors_negative_paged():
     # page negativo o 0 no debería romper
-    club = MagicMock(id="club-1")
-    user = MagicMock(club=club)
+    user = MagicMock(id="u-1")
 
     mock_db = mock_db_for_behaviors(total_items=0, behaviors=[])
 
